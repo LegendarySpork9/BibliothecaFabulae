@@ -24,7 +24,13 @@ def set_sqlite_pragmas(dbapi_conn, connection_record):
     cursor = dbapi_conn.cursor()
     cursor.execute("PRAGMA journal_mode=WAL")
     cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA busy_timeout=30000")
     cursor.close()
+
+
+@event.listens_for(async_session.class_.sync_session_class, "after_flush")
+def _mark_flushed(session, flush_context):
+    session.info["_has_writes"] = True
 
 
 # Yields an async database session with automatic commit and rollback
@@ -32,7 +38,9 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with async_session() as session:
         try:
             yield session
-            await session.commit()
+
+            if session.sync_session.info.get("_has_writes"):
+                await session.commit()
 
         except Exception:
             await session.rollback()
@@ -55,6 +63,9 @@ async def init_db() -> None:
     import backend.models.character  # noqa: F401
     import backend.models.source  # noqa: F401
     import backend.models.download_job  # noqa: F401
+    import backend.models.collection  # noqa: F401
+    import backend.models.saved_filter  # noqa: F401
+    import backend.models.system_log  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

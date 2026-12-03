@@ -53,9 +53,10 @@ async def search(
 ) -> list[dict]:
     result = await db.execute(
         text(
-            "SELECT fic_id, chapter_id, "
+            "SELECT fic_id, chapter_id, title, "
             "snippet(fic_content_fts, 3, '<mark>', '</mark>', '...', 64) as snippet, "
-            "rank "
+            "rank, "
+            "(SELECT chapter_number FROM chapters WHERE chapters.id = fic_content_fts.chapter_id) as chapter_number "
             "FROM fic_content_fts "
             "WHERE fic_content_fts MATCH :query "
             "ORDER BY rank "
@@ -70,8 +71,23 @@ async def search(
         {
             "fic_id": int(row[0]),
             "chapter_id": int(row[1]),
-            "snippet": row[2],
-            "rank": row[3],
+            "chapter_title": row[2] or None,
+            "snippet": row[3],
+            "rank": row[4],
+            "chapter_number": int(row[5]) if row[5] is not None else None,
         }
         for row in rows
     ]
+
+
+# Returns the total count of matching FTS results
+async def search_count(db: AsyncSession, query: str) -> int:
+    result = await db.execute(
+        text(
+            "SELECT count(*) FROM fic_content_fts "
+            "WHERE fic_content_fts MATCH :query"
+        ),
+        {"query": query},
+    )
+
+    return result.scalar() or 0

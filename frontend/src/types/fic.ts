@@ -21,6 +21,7 @@ export interface Fic extends FicSummary {
   warnings: string | null;
   categories: string | null;
   reading_status: string;
+  reading_chapter_index: number | null;
   html_path: string | null;
   epub_path: string | null;
   date_published: string | null;
@@ -30,6 +31,14 @@ export interface Fic extends FicSummary {
   relationships: { id: number; name: string }[];
   characters: { id: number; name: string }[];
   tags: { id: number; name: string; tag_type: string }[];
+  collections: {
+    id: number;
+    name: string;
+    collection_type: string;
+    source_site: string | null;
+    source_url: string | null;
+    position: number | null;
+  }[];
   chapters: ChapterSummary[];
 }
 
@@ -49,6 +58,8 @@ export interface SearchResult {
   fic_title: string;
   source_site: string;
   chapter_id: number;
+  chapter_number: number | null;
+  chapter_title: string | null;
   snippet: string;
 }
 

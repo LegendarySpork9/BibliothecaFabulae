@@ -443,9 +443,9 @@ def _check_credentials_sync(site_key: str, auth_type: str, auth_data: str) -> di
         return {"status": "unknown", "message": f"Validation error: {e}"}
 
 
-# Validates AO3 credentials or cookies using the ao3 client library
+# Validates AO3 credentials via FlareSolverr pre-login
 def _check_ao3_credentials_sync(auth_type: str, auth_data: str) -> dict:
-    from ao3 import AO3Client
+    import asyncio
 
     try:
         if auth_type == "credentials":
@@ -456,29 +456,32 @@ def _check_ao3_credentials_sync(auth_type: str, auth_data: str) -> dict:
             if not username or not password:
                 return {"status": "expired", "message": "Username and password are required"}
 
-            with AO3Client(timeout=30) as client:
-                client.login(username, password)
+            from backend.downloader.fanficfare_wrapper import _prepare_ao3_flaresolverr_session
+            from backend.core.config import settings as app_config
 
-            return {"status": "valid", "message": "Login successful"}
+            if not app_config.FLARESOLVERR_URL:
+                return {"status": "unknown", "message": "FlareSolverr not configured — credentials will be verified on first sync"}
+
+            loop = asyncio.new_event_loop()
+
+            try:
+                success = loop.run_until_complete(
+                    _prepare_ao3_flaresolverr_session(username, password, app_config.FLARESOLVERR_URL)
+                )
+                
+            finally:
+                loop.close()
+
+            if success:
+                return {"status": "valid", "message": "Login successful via FlareSolverr"}
+
+            return {"status": "expired", "message": "Login failed — check username and password"}
 
         elif auth_type == "cookies":
             if not auth_data or not auth_data.strip():
                 return {"status": "expired", "message": "No cookies provided"}
 
-            cookies = {}
-
-            for pair in auth_data.split(";"):
-                pair = pair.strip()
-
-                if "=" in pair:
-                    key, _, value = pair.partition("=")
-                    cookies[key.strip()] = value.strip()
-
-            with AO3Client(timeout=30, cookies=cookies) as client:
-                user = client.user("me")
-                _ = user.id
-
-            return {"status": "valid", "message": "Cookies are valid — logged in"}
+            return {"status": "unknown", "message": "Cookie validation will occur on first sync"}
 
         return {"status": "unknown", "message": f"Unsupported auth type: {auth_type}"}
 
@@ -486,17 +489,6 @@ def _check_ao3_credentials_sync(auth_type: str, auth_data: str) -> dict:
         return {"status": "expired", "message": "Credentials must be valid JSON"}
 
     except Exception as e:
-        err = str(e).lower()
-
-        if "authentication" in err or "login" in err or "password" in err:
-            return {"status": "expired", "message": "Invalid username or password"}
-
-        if "403" in err or "cloudflare" in err or "timeout" in err or "connect" in err:
-            return {
-                "status": "unknown",
-                "message": "AO3 is unreachable — may be behind Cloudflare protection. Credentials will be verified on first sync.",
-            }
-
         return {"status": "unknown", "message": f"Validation error: {e}"}
 
 

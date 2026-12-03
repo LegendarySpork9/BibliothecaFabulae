@@ -1,6 +1,7 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { CardSkeleton } from "../../components/ui/LoadingSkeleton";
 import { SyncStatusCard } from "../../components/sources/SyncStatusCard";
 import { ToastContext } from "../../contexts/ToastContext";
 import { getSources } from "../../api/sources";
@@ -11,13 +12,15 @@ export function SyncSettingsPage() {
   const { showToast } = useContext(ToastContext);
   const queryClient = useQueryClient();
   const [syncingIds, setSyncingIds] = useState<Set<number>>(new Set());
+  const [confirmedSyncingIds, setConfirmedSyncingIds] = useState<Set<number>>(new Set());
   const [cancellingIds, setCancellingIds] = useState<Set<number>>(new Set());
 
-  const { data: sources = [] } = useQuery({
+  const sourcesQuery = useQuery({
     queryKey: ["sources"],
     queryFn: getSources,
   });
 
+  const sources = sourcesQuery.data ?? [];
   const enabledSources = sources.filter((s) => s.is_enabled);
 
   const syncStatesQuery = useQuery({
@@ -43,15 +46,28 @@ export function SyncSettingsPage() {
     mutationFn: (sourceId: number) => triggerSync(sourceId),
     onMutate: (sourceId) => {
       setSyncingIds((prev) => new Set(prev).add(sourceId));
+      queryClient.setQueryData(
+        ["sync-states", enabledSources.map((s) => s.id)],
+        (prev: Record<number, SyncState> | undefined) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            [sourceId]: {
+              ...prev[sourceId],
+              sync_progress_current: 0,
+              sync_progress_total: null,
+              sync_message: null,
+              sync_status: "syncing",
+            },
+          };
+        },
+      );
     },
     onSuccess: () => {
       showToast("Sync started", "success");
-      queryClient.invalidateQueries({ queryKey: ["sync-states"] });
     },
-    onError: () => {
+    onError: (_error, sourceId) => {
       showToast("Failed to start sync", "error");
-    },
-    onSettled: (_data, _error, sourceId) => {
       setSyncingIds((prev) => {
         const next = new Set(prev);
         next.delete(sourceId);
@@ -83,7 +99,45 @@ export function SyncSettingsPage() {
     },
   });
 
+  useEffect(() => {
+    const states = syncStatesQuery.data;
+    if (!states) return;
+
+    setConfirmedSyncingIds((prev) => {
+      const next = new Set(prev);
+      for (const id of syncingIds) {
+        if (states[id]?.sync_status === "syncing") {
+          next.add(id);
+        }
+      }
+      return next.size === prev.size ? prev : next;
+    });
+
+    setSyncingIds((prev) => {
+      if (prev.size === 0) return prev;
+
+      const next = new Set(prev);
+      for (const id of prev) {
+        if (confirmedSyncingIds.has(id) && states[id]?.sync_status !== "syncing") {
+          next.delete(id);
+          setConfirmedSyncingIds((c) => {
+            const nc = new Set(c);
+            nc.delete(id);
+            return nc;
+          });
+        }
+      }
+
+      return next.size === prev.size ? prev : next;
+    });
+  }, [syncStatesQuery.data]);
+
   const syncStates = syncStatesQuery.data || {};
+  const isLoading = sourcesQuery.isLoading || syncStatesQuery.isLoading;
+
+  if (isLoading) {
+    return <CardSkeleton />;
+  }
 
   return (
     <div className="space-y-4">

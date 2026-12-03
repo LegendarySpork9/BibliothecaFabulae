@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { CardSkeleton } from "../../components/ui/LoadingSkeleton";
 import { getSettings, updateBackup } from "../../api/settings";
 import { useToast } from "../../hooks/useToast";
 
@@ -12,7 +13,7 @@ export function BackupSettingsPage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: settings } = useQuery({
+  const { data: settings, isLoading } = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
   });
@@ -29,6 +30,10 @@ export function BackupSettingsPage() {
     },
     onError: () => showToast("Failed to update backup settings", "error"),
   });
+
+  if (isLoading) {
+    return <CardSkeleton />;
+  }
 
   return (
     <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6 space-y-4">

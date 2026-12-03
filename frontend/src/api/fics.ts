@@ -16,11 +16,48 @@ export async function getFics(params?: {
   is_favourite?: boolean;
   is_source_available?: boolean;
   import_method?: string;
+  text_search?: string;
+  author_ids?: string;
+  fandom_ids?: string;
+  relationship_ids?: string;
+  character_ids?: string;
+  tag_ids?: string;
+  rating?: string;
+  warnings?: string;
+  categories?: string;
+  reading_status?: string;
+  collection_id?: number;
+  bookmark_rec?: boolean;
   sort?: string;
   limit?: number;
   offset?: number;
 }): Promise<FicListResponse> {
   const response = await client.get("/fics", { params });
+
+  return response.data;
+}
+
+export interface FilterOption {
+  id: number;
+  name: string;
+  count: number;
+  tag_type?: string;
+}
+
+export interface FilterOptions {
+  authors: FilterOption[];
+  fandoms: FilterOption[];
+  relationships: FilterOption[];
+  characters: FilterOption[];
+  tags: FilterOption[];
+  ratings: { value: string; count: number }[];
+  sources: { value: string; count: number }[];
+}
+
+export async function getFilterOptions(
+  params?: Record<string, string | undefined>
+): Promise<FilterOptions> {
+  const response = await client.get("/fics/filter-options", { params });
 
   return response.data;
 }
@@ -111,6 +148,57 @@ export async function checkAllFicUpdates(): Promise<{
   const response = await client.post("/fics/check-updates");
 
   return response.data;
+}
+
+export async function saveReadingPosition(
+  ficId: number,
+  position: { chapter_index: number; paragraph_index: number; char_offset: number }
+): Promise<void> {
+  await client.patch(`/fics/${ficId}/reading-position`, position);
+}
+
+export async function getReadingPosition(
+  ficId: number
+): Promise<{
+  chapter_index: number | null;
+  paragraph_index: number | null;
+  char_offset: number | null;
+  reading_status: string;
+}> {
+  const response = await client.get(`/fics/${ficId}/reading-position`);
+
+  return response.data;
+}
+
+export async function clearReadingPosition(ficId: number): Promise<void> {
+  await client.delete(`/fics/${ficId}/reading-position`);
+}
+
+export async function toggleFavourite(
+  ficId: number
+): Promise<{ is_favourite: boolean }> {
+  const response = await client.patch(`/fics/${ficId}/favourite`);
+
+  return response.data;
+}
+
+export async function downloadEpub(ficId: number, title?: string): Promise<void> {
+  const response = await client.get(`/fics/${ficId}/epub`, {
+    responseType: "blob",
+  });
+
+  const blob = response.data;
+  const safeName = title
+    ? title.replace(/[^\w\s\-]/g, "").trim().substring(0, 100)
+    : `fic-${ficId}`;
+  const filename = `${safeName}.epub`;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export async function searchFicContent(params: {

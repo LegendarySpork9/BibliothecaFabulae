@@ -23,6 +23,14 @@ import { SourcesSettingsPage } from "./pages/settings/SourcesSettingsPage";
 import { StorageSettingsPage } from "./pages/settings/StorageSettingsPage";
 import { SyncSettingsPage } from "./pages/settings/SyncSettingsPage";
 import { ThemeSettingsPage } from "./pages/settings/ThemeSettingsPage";
+import { CollectionDetailPage } from "./pages/CollectionDetailPage";
+import { CollectionsPage } from "./pages/CollectionsPage";
+import { BulkOperationsPage } from "./pages/BulkOperationsPage";
+import { ReaderPage } from "./pages/ReaderPage";
+import { SearchPage } from "./pages/SearchPage";
+import { SystemLogsPage } from "./pages/SystemLogsPage";
+import { CollectionsSettingsPage } from "./pages/settings/CollectionsSettingsPage";
+import { TagsSettingsPage } from "./pages/settings/TagsSettingsPage";
 import { SetupWizard } from "./pages/setup/SetupWizard";
 
 const queryClient = new QueryClient({
@@ -52,6 +60,14 @@ function App() {
                 />
                 <Route path="/login" element={<LoginPage />} />
                 <Route
+                  path="/library/:ficId/read"
+                  element={
+                    <AuthGuard>
+                      <ReaderPage />
+                    </AuthGuard>
+                  }
+                />
+                <Route
                   element={
                     <AuthGuard>
                       <AppLayout />
@@ -61,8 +77,15 @@ function App() {
                   <Route path="/dashboard" element={<DashboardPage />} />
                   <Route path="/sites" element={<SitesPage />} />
                   <Route path="/downloads" element={<DownloadsPage />} />
+                  <Route path="/search" element={<SearchPage />} />
+                  <Route path="/library/collections" element={<CollectionsPage />} />
+                  <Route path="/library/bulk" element={<BulkOperationsPage />} />
                   <Route path="/library" element={<LibraryPage />} />
                   <Route path="/library/:ficId" element={<FicDetailPage />} />
+                  <Route
+                    path="/collections/:collectionId"
+                    element={<CollectionDetailPage />}
+                  />
                   <Route
                     path="/notifications"
                     element={<NotificationsPage />}
@@ -80,6 +103,12 @@ function App() {
                       path="notifications"
                       element={<NotificationPrefsPage />}
                     />
+                    <Route path="logs" element={<SystemLogsPage />} />
+                    <Route
+                      path="collections"
+                      element={<CollectionsSettingsPage />}
+                    />
+                    <Route path="tags" element={<TagsSettingsPage />} />
                   </Route>
                   <Route
                     path="/"

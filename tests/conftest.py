@@ -22,6 +22,9 @@ import backend.models.relationship  # noqa: F401
 import backend.models.character  # noqa: F401
 import backend.models.source  # noqa: F401
 import backend.models.download_job  # noqa: F401
+import backend.models.collection  # noqa: F401
+import backend.models.saved_filter  # noqa: F401
+import backend.models.system_log  # noqa: F401
 from backend.core.database import get_db
 from backend.models.base import Base
 

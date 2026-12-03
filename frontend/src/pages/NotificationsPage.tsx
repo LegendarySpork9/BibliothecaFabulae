@@ -12,6 +12,7 @@ import {
   markAllRead,
   markRead,
 } from "../api/notifications";
+import { ListSkeleton } from "../components/ui/LoadingSkeleton";
 import type { NotificationType } from "../types";
 
 const TYPE_LABELS: Record<NotificationType, string> = {
@@ -99,7 +100,9 @@ export function NotificationsPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-center text-gray-400 py-8">Loading...</div>
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+          <ListSkeleton rows={5} />
+        </div>
       ) : data?.items.length === 0 ? (
         <div className="text-center text-gray-400 py-8">No notifications.</div>
       ) : (

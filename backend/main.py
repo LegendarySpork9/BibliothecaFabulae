@@ -20,6 +20,11 @@ from backend.api.settings import router as settings_router
 from backend.api.setup import router as setup_router
 from backend.api.fics import router as fics_router
 from backend.api.sources import router as sources_router
+from backend.api.tags import router as tags_router
+from backend.api.collections import router as collections_router
+from backend.api.bulk import router as bulk_router
+from backend.api.saved_filters import router as saved_filters_router
+from backend.api.system_logs import router as system_logs_router
 from backend.core.config import settings, validate_secrets
 from backend.core.database import init_db
 from backend.core.logging_config import setup_logging
@@ -117,6 +122,11 @@ app.include_router(settings_router)
 app.include_router(notifications_router)
 app.include_router(sources_router)
 app.include_router(fics_router)
+app.include_router(tags_router)
+app.include_router(collections_router)
+app.include_router(saved_filters_router)
+app.include_router(bulk_router)
+app.include_router(system_logs_router)
 
 # SPA static file serving
 frontend_build = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")

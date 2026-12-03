@@ -7,8 +7,7 @@ import {
   XCircle,
 } from "lucide-react";
 
-import type { SyncState } from "../../types/source";
-import type { Source } from "../../types/source";
+import type { Source, SyncState } from "../../types/source";
 
 interface SyncStatusCardProps {
   source: Source;
@@ -62,31 +61,54 @@ export function SyncStatusCard({
         )}
       </div>
 
-      {status === "syncing" && (
-        <div className="mb-3 space-y-2">
-          <div className="flex items-center gap-2 text-sm text-blue-600 dark:text-blue-400">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            <span>
-              {progressTotal
-                ? `${progressCurrent} / ${progressTotal}`
-                : "Starting..."}
-            </span>
-          </div>
-          {progressTotal && progressTotal > 0 && (
-            <div className="h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-blue-500 transition-all duration-500"
-                style={{ width: `${progressPercent}%` }}
-              />
+      {isActive && (() => {
+        if (status !== "syncing") {
+          return (
+            <div className="mb-3 space-y-2">
+              <div className="flex items-center gap-2 text-sm text-blue-600 dark:text-blue-400">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Starting...</span>
+              </div>
             </div>
-          )}
-          {syncState?.sync_message && (
-            <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {syncState.sync_message}
-            </p>
-          )}
-        </div>
-      )}
+          );
+        }
+
+        const msg = syncState?.sync_message || "";
+        const dashIdx = msg.indexOf(" — ");
+        const phase = dashIdx > -1 ? msg.slice(0, dashIdx) : msg;
+        const detail = dashIdx > -1 ? msg.slice(dashIdx + 3) : "";
+
+        return (
+          <div className="mb-3 space-y-2">
+            <div className="flex items-center gap-2 text-sm text-blue-600 dark:text-blue-400">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>
+                {progressTotal
+                  ? `${progressCurrent} / ${progressTotal}`
+                  : phase || "Starting..."}
+              </span>
+            </div>
+            {progressTotal && progressTotal > 0 && (
+              <div className="h-2 rounded-full bg-gray-200 dark:bg-gray-700 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-blue-500 transition-all duration-500"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+            )}
+            {detail && !progressTotal && (
+              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                {detail}
+              </p>
+            )}
+            {progressTotal && syncState?.sync_message && (
+              <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                {syncState.sync_message}
+              </p>
+            )}
+          </div>
+        );
+      })()}
 
       {status === "blocked" && (
         <div className="mb-3 flex items-start gap-2 p-2 rounded bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800">

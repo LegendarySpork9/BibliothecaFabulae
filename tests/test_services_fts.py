@@ -2,7 +2,7 @@
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.services.fts_service import index_chapter, remove_fic_index, search
+from backend.services.fts_service import index_chapter, remove_fic_index, search, search_count
 
 
 @pytest.mark.asyncio
@@ -53,6 +53,60 @@ async def test_search_no_results(db_session: AsyncSession):
     results = await search(db_session, "xyznonexistent")
 
     assert len(results) == 0
+
+
+@pytest.mark.asyncio
+async def test_search_returns_chapter_title(db_session: AsyncSession):
+    await index_chapter(db_session, 1, 10, "The Dark Beginning", "Heroes walked into the forest")
+    await db_session.flush()
+
+    results = await search(db_session, "forest")
+
+    assert len(results) == 1
+    assert results[0]["chapter_title"] == "The Dark Beginning"
+
+
+@pytest.mark.asyncio
+async def test_search_returns_chapter_number(db_session: AsyncSession):
+    from backend.models.fic import Chapter, Fic
+
+    fic = Fic(title="Test Fic", source_site="test", source_id="1", source_url="http://test.com", import_method="manual_url")
+    db_session.add(fic)
+    await db_session.flush()
+
+    chapter = Chapter(fic_id=fic.id, chapter_number=3, title="Chapter Three")
+    db_session.add(chapter)
+    await db_session.flush()
+
+    await index_chapter(db_session, fic.id, chapter.id, "Chapter Three", "The wizard cast a powerful spell")
+    await db_session.flush()
+
+    results = await search(db_session, "wizard")
+
+    assert len(results) == 1
+    assert results[0]["chapter_number"] == 3
+
+
+@pytest.mark.asyncio
+async def test_search_count(db_session: AsyncSession):
+    await index_chapter(db_session, 1, 10, "Ch1", "Magic and wonder in the land")
+    await index_chapter(db_session, 2, 20, "Ch1", "More magic and sorcery here")
+    await index_chapter(db_session, 3, 30, "Ch1", "No relevant content")
+    await db_session.flush()
+
+    count = await search_count(db_session, "magic")
+
+    assert count == 2
+
+
+@pytest.mark.asyncio
+async def test_search_count_no_results(db_session: AsyncSession):
+    await index_chapter(db_session, 1, 10, "Ch1", "Nothing here")
+    await db_session.flush()
+
+    count = await search_count(db_session, "xyznonexistent")
+
+    assert count == 0
 
 
 @pytest.mark.asyncio

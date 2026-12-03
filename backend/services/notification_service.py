@@ -19,6 +19,7 @@ async def create_notification(
     message: str,
     severity: str = "info",
     related_fic_id: int | None = None,
+    detail: str | None = None,
 ) -> Notification | None:
     pref_result = await db.execute(
         select(NotificationPreference).where(
@@ -48,7 +49,8 @@ async def create_notification(
         settings_row = settings_result.scalar_one_or_none()
 
         if settings_row and settings_row.smtp_host:
-            asyncio.ensure_future(_send_notification_email(db, title, message))
+            email_body = detail or message
+            asyncio.ensure_future(_send_notification_email(db, title, email_body))
 
     return notification
 
@@ -58,7 +60,7 @@ def _build_email_html(title: str, message: str) -> str:
     import html
 
     safe_title = html.escape(title)
-    safe_message = html.escape(message)
+    safe_message = html.escape(message).replace("\n", "<br>")
 
     return f"""<!DOCTYPE html>
 <html>
@@ -91,19 +93,21 @@ def _build_email_html(title: str, message: str) -> str:
 </html>"""
 
 
-# Sends a notification email in the background
+# Sends a notification email using its own session
 async def _send_notification_email(db: AsyncSession, title: str, message: str) -> None:
     try:
+        from backend.core.database import async_session
         from backend.services.email_service import send_email
 
         html_body = _build_email_html(title, message)
 
-        await send_email(
-            db,
-            subject=title,
-            body=message,
-            html_body=html_body,
-        )
+        async with async_session() as email_db:
+            await send_email(
+                email_db,
+                subject=title,
+                body=message,
+                html_body=html_body,
+            )
 
     except Exception:
         logger.exception("Failed to send notification email: %s", title)
@@ -168,7 +172,7 @@ async def get_unread_count(db: AsyncSession) -> int:
         )
     )
 
-    return result.scalar()
+    return result.scalar() or 0
 
 
 # Marks a single notification as read

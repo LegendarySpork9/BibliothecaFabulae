@@ -1,12 +1,22 @@
 import {
   Download,
+  Heart,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
 } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { FicCard } from "../components/fics/FicCard";
+import { GridSkeleton } from "../components/ui/LoadingSkeleton";
+import {
+  EMPTY_FILTERS,
+  FilterPanel,
+  countActiveFilters,
+  type FilterState,
+} from "../components/fics/FilterPanel";
 import { ImportModal } from "../components/fics/ImportModal";
 import { ToastContext } from "../contexts/ToastContext";
 import { checkAllFicUpdates, getFics, getUpdateStatus, importFic } from "../api/fics";
@@ -14,15 +24,57 @@ import { checkAllFicUpdates, getFics, getUpdateStatus, importFic } from "../api/
 export function LibraryPage() {
   const { showToast } = useContext(ToastContext);
   const queryClient = useQueryClient();
+  const [searchParams] = useSearchParams();
 
   const [showImport, setShowImport] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
   const [sort, setSort] = useState("-date_archived");
   const [page, setPage] = useState(0);
   const pageSize = 24;
 
+  const favouritesMode = searchParams.get("favourites") === "true";
+
+  const [filters, setFilters] = useState<FilterState>({ ...EMPTY_FILTERS });
+
+  useEffect(() => {
+    setFilters({ ...EMPTY_FILTERS });
+    setShowFilters(false);
+    setPage(0);
+  }, [favouritesMode]);
+
+  const buildQueryParams = () => {
+    const params: Record<string, unknown> = {
+      sort,
+      limit: pageSize,
+      offset: page * pageSize,
+    };
+
+    if (favouritesMode) {
+      params.is_favourite = true;
+    }
+
+    if (filters.text_search) params.text_search = filters.text_search;
+    if (filters.source_site) params.source_site = filters.source_site;
+    if (filters.author_ids.length) params.author_ids = filters.author_ids.join(",");
+    if (filters.fandom_ids.length) params.fandom_ids = filters.fandom_ids.join(",");
+    if (filters.relationship_ids.length) params.relationship_ids = filters.relationship_ids.join(",");
+    if (filters.character_ids.length) params.character_ids = filters.character_ids.join(",");
+    if (filters.tag_ids.length) params.tag_ids = filters.tag_ids.join(",");
+    if (filters.rating) params.rating = filters.rating;
+    if (filters.warnings) params.warnings = filters.warnings;
+    if (filters.categories) params.categories = filters.categories;
+    if (filters.is_complete) params.is_complete = filters.is_complete === "true";
+    if (filters.is_source_available) params.is_source_available = filters.is_source_available === "true";
+    if (filters.reading_status) params.reading_status = filters.reading_status;
+    if (filters.import_method) params.import_method = filters.import_method;
+    if (filters.bookmark_rec) params.bookmark_rec = filters.bookmark_rec === "true";
+
+    return params;
+  };
+
   const { data, isLoading } = useQuery({
-    queryKey: ["fics", sort, page],
-    queryFn: () => getFics({ sort, limit: pageSize, offset: page * pageSize }),
+    queryKey: ["fics", sort, page, filters, favouritesMode],
+    queryFn: () => getFics(buildQueryParams() as Parameters<typeof getFics>[0]),
   });
 
   const importMutation = useMutation({
@@ -78,16 +130,22 @@ export function LibraryPage() {
   const fics = data?.items || [];
   const total = data?.total || 0;
   const totalPages = Math.ceil(total / pageSize);
+  const activeFilterCount = countActiveFilters(filters);
+
+  const handleFilterChange = (newFilters: FilterState) => {
+    setFilters(newFilters);
+    setPage(0);
+  };
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-            Library
+            {favouritesMode ? "Favourites" : "Library"}
           </h1>
           <p className="text-sm text-gray-500 dark:text-gray-400 mt-1">
-            {total} fic{total !== 1 ? "s" : ""} archived
+            {total} fic{total !== 1 ? "s" : ""}{favouritesMode ? " favourited" : " archived"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -121,32 +179,67 @@ export function LibraryPage() {
           <option value="-title">Title Z-A</option>
           <option value="-word_count">Most Words</option>
           <option value="word_count">Fewest Words</option>
+          <option value="author">Author A-Z</option>
+          <option value="-author">Author Z-A</option>
         </select>
+
+        <button
+          onClick={() => setShowFilters(!showFilters)}
+          className={`flex items-center gap-2 px-3 py-2 text-sm font-medium rounded-lg border transition-colors ${
+            showFilters || activeFilterCount > 0
+              ? "border-indigo-300 dark:border-indigo-600 bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300"
+              : "border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-600"
+          }`}
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          Filters
+          {activeFilterCount > 0 && (
+            <span className="inline-flex items-center justify-center h-5 min-w-[1.25rem] px-1 rounded-full bg-indigo-600 text-white text-xs font-bold">
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
       </div>
 
+      {showFilters && (
+        <FilterPanel
+          filters={filters}
+          onChange={handleFilterChange}
+          onClose={() => setShowFilters(false)}
+        />
+      )}
+
       {isLoading ? (
-        <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-          Loading...
-        </div>
+        <GridSkeleton cards={6} />
       ) : fics.length === 0 ? (
         <div className="text-center py-16 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
-          <Download className="h-12 w-12 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
+          {favouritesMode ? (
+            <Heart className="h-12 w-12 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
+          ) : (
+            <Download className="h-12 w-12 text-gray-300 dark:text-gray-600 mx-auto mb-4" />
+          )}
           <p className="text-gray-500 dark:text-gray-400 mb-4">
-            Your library is empty. Import your first fic to get started.
+            {activeFilterCount > 0
+              ? "No fics match your filters."
+              : favouritesMode
+              ? "No favourites yet. Heart a fic to add it here."
+              : "Your library is empty. Import your first fic to get started."}
           </p>
-          <button
-            onClick={() => setShowImport(true)}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            Import Fic
-          </button>
+          {activeFilterCount === 0 && !favouritesMode && (
+            <button
+              onClick={() => setShowImport(true)}
+              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              Import Fic
+            </button>
+          )}
         </div>
       ) : (
         <>
           <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
             {fics.map((fic) => (
-              <FicCard key={fic.id} fic={fic} />
+              <FicCard key={fic.id} fic={fic} fromPath={favouritesMode ? "/library?favourites=true" : undefined} />
             ))}
           </div>
 

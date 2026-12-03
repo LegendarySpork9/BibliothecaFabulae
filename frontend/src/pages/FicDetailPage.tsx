@@ -2,17 +2,33 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  BookOpenCheck,
   Clock,
+  Download,
   ExternalLink,
+  FolderPlus,
+  Heart,
   RefreshCw,
+  Tags,
   Trash2,
 } from "lucide-react";
-import { useContext, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { useContext, useEffect, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { AddToCollectionModal } from "../components/collections/AddToCollectionModal";
+import { DetailSkeleton } from "../components/ui/LoadingSkeleton";
+import { TagManageModal } from "../components/fics/TagManageModal";
+
 import { ToastContext } from "../contexts/ToastContext";
-import { checkFicUpdate, deleteFic, getFic, getUpdateStatus } from "../api/fics";
+import {
+  checkFicUpdate,
+  deleteFic,
+  downloadEpub,
+  getFic,
+  getUpdateStatus,
+  toggleFavourite,
+} from "../api/fics";
 
 const LANGUAGE_NAMES: Record<string, string> = {
   en: "English",
@@ -125,9 +141,17 @@ function TagRow({ label, items, color }: { label: string; items: string[]; color
 export function FicDetailPage() {
   const { ficId } = useParams<{ ficId: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { showToast } = useContext(ToastContext);
   const queryClient = useQueryClient();
+  const backTo = searchParams.get("from") || "/library";
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [ficId]);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [showTagModal, setShowTagModal] = useState(false);
+  const [showCollectionModal, setShowCollectionModal] = useState(false);
   const [checkStarted, setCheckStarted] = useState(false);
   const [serverConfirmedRunning, setServerConfirmedRunning] = useState(false);
 
@@ -147,6 +171,8 @@ export function FicDetailPage() {
   if (checkStarted && serverConfirmedRunning && !isCheckRunningOnServer) {
     setCheckStarted(false);
     setServerConfirmedRunning(false);
+    queryClient.invalidateQueries({ queryKey: ["fic", ficId] });
+    showToast("Update check complete", "success");
   }
 
   const isCheckBlocked = checkStarted || isCheckRunningOnServer;
@@ -155,6 +181,7 @@ export function FicDetailPage() {
     queryKey: ["fic", ficId],
     queryFn: () => getFic(Number(ficId)),
     enabled: !!ficId,
+    staleTime: 0,
   });
 
   const updateCheckMutation = useMutation({
@@ -171,6 +198,17 @@ export function FicDetailPage() {
     },
   });
 
+  const favouriteMutation = useMutation({
+    mutationFn: () => toggleFavourite(Number(ficId)),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["fic", ficId] });
+      queryClient.invalidateQueries({ queryKey: ["fics"] });
+    },
+    onError: () => {
+      showToast("Failed to update favourite", "error");
+    },
+  });
+
   const deleteMutation = useMutation({
     mutationFn: () => deleteFic(Number(ficId)),
     onSuccess: () => {
@@ -184,11 +222,7 @@ export function FicDetailPage() {
   });
 
   if (isLoading) {
-    return (
-      <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-        Loading...
-      </div>
-    );
+    return <DetailSkeleton />;
   }
 
   if (error || !fic) {
@@ -205,7 +239,7 @@ export function FicDetailPage() {
     <div className="space-y-6">
       <div className="flex items-center gap-4">
         <Link
-          to="/library"
+          to={backTo}
           className="p-1 rounded text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
         >
           <ArrowLeft className="h-5 w-5" />
@@ -242,6 +276,43 @@ export function FicDetailPage() {
 
           <div className="flex items-center gap-2">
             <button
+              onClick={() => favouriteMutation.mutate()}
+              disabled={favouriteMutation.isPending}
+              className="p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors disabled:opacity-50"
+              title={fic.is_favourite ? "Remove from favourites" : "Add to favourites"}
+            >
+              <Heart
+                className={`h-5 w-5 ${
+                  fic.is_favourite
+                    ? "fill-red-500 text-red-500"
+                    : "text-gray-400 hover:text-red-400"
+                }`}
+              />
+            </button>
+            {fic.epub_path && (
+              <button
+                onClick={() => downloadEpub(fic.id, fic.title)}
+                className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+                title="Download EPUB"
+              >
+                <Download className="h-5 w-5" />
+              </button>
+            )}
+            <button
+              onClick={() => setShowTagModal(true)}
+              className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+              title="Manage tags"
+            >
+              <Tags className="h-5 w-5" />
+            </button>
+            <button
+              onClick={() => setShowCollectionModal(true)}
+              className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+              title="Add to collection"
+            >
+              <FolderPlus className="h-5 w-5" />
+            </button>
+            <button
               onClick={() => updateCheckMutation.mutate()}
               disabled={updateCheckMutation.isPending || isCheckBlocked}
               className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -269,9 +340,11 @@ export function FicDetailPage() {
         </div>
 
         {fic.summary && (
-          <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed">
-            {fic.summary}
-          </p>
+          <div className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed space-y-2">
+            {fic.summary.split("\n").map((para, i) => (
+              <p key={i}>{para}</p>
+            ))}
+          </div>
         )}
 
         <div className="space-y-2">
@@ -279,7 +352,27 @@ export function FicDetailPage() {
           <TagRow label="Fandoms" items={fic.fandoms.map((f) => f.name)} color="cyan" />
           <TagRow label="Relationships" items={fic.relationships.map((r) => r.name)} color="pink" />
           <TagRow label="Characters" items={fic.characters.map((c) => c.name)} color="blue" />
-          <TagRow label="Additional Tags" items={fic.tags.map((t) => t.name)} color="green" />
+          <TagRow label="Additional Tags" items={fic.tags.filter((t) => t.tag_type === "source").map((t) => t.name)} color="green" />
+          <TagRow label="User Tags" items={fic.tags.filter((t) => t.tag_type === "user_defined").map((t) => t.name)} color="indigo" />
+
+          {fic.collections && fic.collections.length > 0 && (
+            <div className="flex gap-3 items-baseline">
+              <span className="text-gray-500 dark:text-gray-400 w-32 shrink-0 text-right text-sm leading-5">
+                Collections:
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {fic.collections.map((col: { id: number; name: string; collection_type: string; source_url: string | null; position: number | null }) => (
+                  <Link
+                    key={col.id}
+                    to={`/collections/${col.id}?from=/library/${fic.id}`}
+                    className="inline-block px-2 py-0.5 text-xs rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800/40 transition-colors"
+                  >
+                    {col.name}{col.position != null ? ` (#${col.position})` : ""}
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="space-y-2 text-sm">
@@ -303,6 +396,21 @@ export function FicDetailPage() {
         </div>
       </div>
 
+      <div className="flex gap-3">
+        <Link
+          to={`/library/${fic.id}/read`}
+          className="flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
+        >
+          <BookOpenCheck className="h-4 w-4" />
+          {fic.reading_status === "reading" ? "Continue Reading" : "Read"}
+        </Link>
+        {fic.reading_status === "reading" && fic.reading_chapter_index != null && (
+          <span className="flex items-center text-sm text-gray-500 dark:text-gray-400">
+            Ch. {(fic.reading_chapter_index ?? 0) + 1} of {fic.chapters.length}
+          </span>
+        )}
+      </div>
+
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">
         <div className="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
           <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100 flex items-center gap-2">
@@ -312,9 +420,10 @@ export function FicDetailPage() {
         </div>
         <div className="divide-y divide-gray-100 dark:divide-gray-700">
           {fic.chapters.map((chapter) => (
-            <div
+            <Link
               key={chapter.id}
-              className="px-6 py-3 flex items-center justify-between"
+              to={`/library/${fic.id}/read?chapter=${chapter.chapter_number}`}
+              className="px-6 py-3 flex items-center justify-between hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
             >
               <div>
                 <span className="text-sm font-medium text-gray-900 dark:text-gray-100">
@@ -324,10 +433,26 @@ export function FicDetailPage() {
               <span className="text-xs text-gray-500 dark:text-gray-400">
                 {chapter.word_count?.toLocaleString() || "—"} words
               </span>
-            </div>
+            </Link>
           ))}
         </div>
       </div>
+
+      {showCollectionModal && (
+        <AddToCollectionModal
+          ficId={fic.id}
+          ficCollectionIds={(fic.collections || []).map((c: { id: number }) => c.id)}
+          onClose={() => setShowCollectionModal(false)}
+        />
+      )}
+
+      {showTagModal && (
+        <TagManageModal
+          ficId={fic.id}
+          ficTags={fic.tags}
+          onClose={() => setShowTagModal(false)}
+        />
+      )}
 
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">

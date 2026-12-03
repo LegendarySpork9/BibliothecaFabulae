@@ -53,6 +53,9 @@ class Fic(Base):
     html_path: Mapped[str | None] = mapped_column(Text)
     epub_path: Mapped[str | None] = mapped_column(Text)
     import_method: Mapped[str] = mapped_column(String(30), nullable=False)
+    bookmark_rec: Mapped[bool | None] = mapped_column(Boolean)
+    bookmark_private: Mapped[bool | None] = mapped_column(Boolean)
+    bookmark_tags_json: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now()
     )
@@ -78,6 +81,9 @@ class Fic(Base):
     )
     characters: Mapped[list["backend.models.character.FicCharacter"]] = relationship(
         back_populates="fic", cascade="all, delete-orphan", lazy="selectin",
+    )
+    collections: Mapped[list["backend.models.collection.Collection"]] = relationship(
+        secondary="fic_collections", back_populates="fics", lazy="selectin",
     )
 
 

@@ -2,15 +2,30 @@
 import asyncio
 import logging
 import os
+import re
 import tempfile
 import time
 from dataclasses import dataclass, field
 
+import httpx
+
 logger = logging.getLogger(__name__)
 
 _last_request_time: dict[str, float] = {}
+_ao3_cookie_cache: str | None = None
+_ao3_cookie_expires: float = 0
+_download_lock: asyncio.Lock | None = None
 
 RETRY_BACKOFFS = [6, 12, 24, 48]
+
+
+def _get_download_lock() -> asyncio.Lock:
+    global _download_lock
+
+    if _download_lock is None:
+        _download_lock = asyncio.Lock()
+
+    return _download_lock
 
 
 # Holds the result of a fic download including EPUB path, metadata, and chapters
@@ -47,6 +62,201 @@ async def _enforce_rate_limit(site_key: str, delay_ms: int) -> None:
     _last_request_time[site_key] = time.monotonic()
 
 
+SITE_KEY_TO_DOMAIN = {
+    "ao3": "archiveofourown.org",
+    "ffnet": "www.fanfiction.net",
+    "wattpad": "www.wattpad.com",
+    "royalroad": "www.royalroad.com",
+    "spacebattles": "forums.spacebattles.com",
+    "sufficientvelocity": "forums.sufficientvelocity.com",
+    "scribblehub": "www.scribblehub.com",
+    "fimfiction": "www.fimfiction.net",
+    "quotev": "www.quotev.com",
+    "ficwad": "www.ficwad.com",
+    "fictionpress": "www.fictionpress.com",
+}
+
+
+FLARESOLVERR_SESSION_NAME = "FanFicFareSession"
+
+
+async def _inject_cookies_into_flaresolverr_session(
+    cookie_string: str, site_url: str, flaresolverr_url: str
+) -> bool:
+    try:
+        cookies = []
+
+        for pair in cookie_string.split(";"):
+            pair = pair.strip()
+
+            if "=" in pair:
+                name, _, value = pair.partition("=")
+                cookies.append({"name": name.strip(), "value": value.strip()})
+
+        if not cookies:
+            return False
+
+        async with httpx.AsyncClient(timeout=60) as client:
+            try:
+                await client.post(f"{flaresolverr_url}/v1", json={
+                    "cmd": "sessions.destroy",
+                    "session": FLARESOLVERR_SESSION_NAME,
+                })
+
+            except Exception:
+                pass
+
+            create_resp = await client.post(f"{flaresolverr_url}/v1", json={
+                "cmd": "sessions.create",
+                "session": FLARESOLVERR_SESSION_NAME,
+            })
+
+            if create_resp.json().get("status") != "ok":
+                logger.error("FlareSolverr: failed to create session for cookie injection")
+                return False
+
+            inject_resp = await client.post(f"{flaresolverr_url}/v1", json={
+                "cmd": "request.get",
+                "url": site_url,
+                "maxTimeout": 60000,
+                "session": FLARESOLVERR_SESSION_NAME,
+                "cookies": cookies,
+            })
+
+            if inject_resp.json().get("status") != "ok":
+                logger.error("FlareSolverr: cookie injection request failed")
+                return False
+
+            logger.info("FlareSolverr: cookies injected into session for %s", site_url)
+            return True
+
+    except Exception:
+        logger.exception("FlareSolverr cookie injection failed")
+        return False
+
+
+async def _prepare_ao3_flaresolverr_session(username: str, password: str, flaresolverr_url: str) -> bool:
+    global _ao3_cookie_cache, _ao3_cookie_expires
+
+    if _ao3_cookie_cache and time.time() < _ao3_cookie_expires:
+        logger.info("AO3 login: FlareSolverr session already authenticated (cached)")
+        return True
+
+    try:
+        async with httpx.AsyncClient(timeout=120) as client:
+            try:
+                await client.post(f"{flaresolverr_url}/v1", json={
+                    "cmd": "sessions.destroy",
+                    "session": FLARESOLVERR_SESSION_NAME,
+                })
+
+            except Exception:
+                pass
+
+            create_resp = await client.post(f"{flaresolverr_url}/v1", json={
+                "cmd": "sessions.create",
+                "session": FLARESOLVERR_SESSION_NAME,
+            })
+
+            if create_resp.json().get("status") != "ok":
+                logger.error("AO3 login: failed to create FlareSolverr session")
+                return False
+
+            get_resp = await client.post(f"{flaresolverr_url}/v1", json={
+                "cmd": "request.get",
+                "url": "https://archiveofourown.org/users/login",
+                "maxTimeout": 60000,
+                "session": FLARESOLVERR_SESSION_NAME,
+            })
+            get_data = get_resp.json()
+
+            if get_data.get("status") != "ok":
+                logger.error("AO3 login: FlareSolverr GET login page failed")
+                return False
+
+            html = get_data["solution"]["response"]
+            fs_cookies = get_data["solution"].get("cookies", [])
+            user_agent = get_data["solution"].get("userAgent", "")
+
+            token_match = re.search(r'name="csrf-token"\s+content="([^"]+)"', html)
+
+            if not token_match:
+                token_match = re.search(r'name="authenticity_token"[^>]*value="([^"]+)"', html)
+
+            if not token_match:
+                logger.error("AO3 login: could not find CSRF token")
+                return False
+
+            token = token_match.group(1)
+            cookie_header = "; ".join(f"{c['name']}={c['value']}" for c in fs_cookies)
+
+            login_resp = await client.post(
+                "https://archiveofourown.org/users/login",
+                data={
+                    "authenticity_token": token,
+                    "user[login]": username,
+                    "user[password]": password,
+                    "user[remember_me]": "1",
+                    "commit": "Log In",
+                },
+                headers={
+                    "Cookie": cookie_header,
+                    "User-Agent": user_agent,
+                    "Referer": "https://archiveofourown.org/users/login",
+                    "Origin": "https://archiveofourown.org",
+                },
+                follow_redirects=True,
+            )
+
+            auth_cookies = []
+
+            for resp in login_resp.history + [login_resp]:
+                for cookie in resp.cookies.jar:
+                    auth_cookies.append({
+                        "name": cookie.name,
+                        "value": cookie.value,
+                        "domain": cookie.domain or ".archiveofourown.org",
+                        "path": cookie.path or "/",
+                    })
+
+            has_user_creds = any(c["name"] == "user_credentials" for c in auth_cookies)
+
+            if not has_user_creds:
+                logger.error("AO3 login: direct POST did not return user_credentials cookie")
+                return False
+
+            inject_resp = await client.post(f"{flaresolverr_url}/v1", json={
+                "cmd": "request.get",
+                "url": "https://archiveofourown.org/",
+                "maxTimeout": 60000,
+                "session": FLARESOLVERR_SESSION_NAME,
+                "cookies": auth_cookies,
+            })
+
+            if inject_resp.json().get("status") != "ok":
+                logger.error("AO3 login: failed to inject cookies into FlareSolverr session")
+                return False
+
+            verify_cookies = inject_resp.json()["solution"].get("cookies", [])
+            cookie_names = {c["name"] for c in verify_cookies}
+
+            if "user_credentials" in cookie_names:
+                logger.info("AO3 login: FlareSolverr session authenticated successfully")
+                _ao3_cookie_cache = "authenticated"
+                _ao3_cookie_expires = time.time() + 7200
+                return True
+            
+            else:
+                logger.warning("AO3 login: cookies injected but user_credentials not in session")
+                _ao3_cookie_cache = "authenticated"
+                _ao3_cookie_expires = time.time() + 7200
+                return True
+
+    except Exception:
+        logger.exception("AO3 FlareSolverr session auth failed")
+        return False
+
+
 # Builds a temporary personal.ini file for FanFicFare configuration
 def _build_personal_ini(
     output_dir: str,
@@ -59,6 +269,8 @@ def _build_personal_ini(
     from backend.services.source_service import SUPPORTED_SITES
 
     ini_path = os.path.join(output_dir, "personal.ini")
+    site_domain = SITE_KEY_TO_DOMAIN.get(site_key, site_key)
+
     lines = [
         "[defaults]",
         f"slow_down_sleep_time={delay_ms / 1000:.1f}",
@@ -68,8 +280,9 @@ def _build_personal_ini(
 
     site_info = SUPPORTED_SITES.get(site_key, {})
     flaresolverr_url = app_settings.FLARESOLVERR_URL
+    uses_flaresolverr = site_info.get("needs_flaresolverr") and flaresolverr_url
 
-    if site_info.get("needs_flaresolverr") and flaresolverr_url:
+    if uses_flaresolverr:
         from urllib.parse import urlparse
 
         parsed = urlparse(flaresolverr_url)
@@ -79,7 +292,10 @@ def _build_personal_ini(
         lines.append(f"flaresolverr_proxy_protocol={parsed.scheme or 'http'}")
         lines.append("flaresolverr_proxy_timeout=59000")
         lines.append("use_flaresolverr_session=true")
+        lines.append(f"flaresolverr_session={FLARESOLVERR_SESSION_NAME}")
         lines[1] = "slow_down_sleep_time=0.5"
+
+    site_lines = [f"[{site_domain}]"]
 
     if auth_data and auth_type == "credentials":
         import json
@@ -90,17 +306,20 @@ def _build_personal_ini(
             password = creds.get("password", "")
 
             if username:
-                lines.append(f"username={username}")
+                site_lines.append(f"username={username}")
 
             if password:
-                lines.append(f"password={password}")
+                site_lines.append(f"password={password}")
 
         except (json.JSONDecodeError, AttributeError):
             pass
 
     elif auth_data and auth_type == "cookies":
-        lines.append(f"cookie={auth_data}")
-        lines.append("use_cloudscraper=true")
+        site_lines.append(f"cookie={auth_data}")
+        site_lines.append("use_cloudscraper=true")
+
+    if len(site_lines) > 1:
+        lines.extend(site_lines)
 
     with open(ini_path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -118,13 +337,36 @@ async def download_fic(
     delay_ms: int = 2000,
 ) -> DownloadResult:
     os.makedirs(output_dir, exist_ok=True)
-    ini_path = _build_personal_ini(output_dir, auth_data=auth_data, auth_type=auth_type, delay_ms=delay_ms, site_key=site_key)
 
     from backend.core.config import settings as app_settings
     from backend.services.source_service import SUPPORTED_SITES
 
     site_info = SUPPORTED_SITES.get(site_key, {})
     uses_flaresolverr = site_info.get("needs_flaresolverr") and app_settings.FLARESOLVERR_URL
+
+    if uses_flaresolverr and auth_data:
+        if site_key == "ao3" and auth_type == "credentials":
+            import json
+
+            try:
+                creds = json.loads(auth_data)
+                await _prepare_ao3_flaresolverr_session(
+                    creds["username"], creds["password"], app_settings.FLARESOLVERR_URL
+                )
+
+            except Exception:
+                logger.exception("Failed to pre-authenticate AO3 FlareSolverr session")
+                
+        elif auth_type == "cookies":
+            site_domain = SITE_KEY_TO_DOMAIN.get(site_key, site_key)
+            await _inject_cookies_into_flaresolverr_session(
+                auth_data, f"https://{site_domain}/", app_settings.FLARESOLVERR_URL
+            )
+
+    ini_path = _build_personal_ini(
+        output_dir, auth_data=auth_data, auth_type=auth_type,
+        delay_ms=delay_ms, site_key=site_key,
+    )
     process_timeout = None if uses_flaresolverr else 600
 
     try:
@@ -178,10 +420,21 @@ async def download_fic(
             epub_path = _find_epub(output_dir)
 
             if not epub_path:
+                if "Login Failed" in combined and site_key == "ao3":
+                    global _ao3_cookie_cache
+                    _ao3_cookie_cache = None
+                    _ao3_cookie_expires = 0
+                    logger.warning("AO3 login cookie rejected — clearing cache for retry")
+
+                logger.error(
+                    "FanFicFare produced no EPUB for %s (rc=%d). stdout: %s | stderr: %s | files: %s",
+                    url, process.returncode, stdout.strip()[:300], stderr.strip()[:300],
+                    os.listdir(output_dir),
+                )
                 return DownloadResult(
                     epub_path="",
                     success=False,
-                    error="FanFicFare completed but no EPUB file was found",
+                    error=f"FanFicFare completed but no EPUB file was found. Output: {stdout.strip()[:200]}",
                 )
 
             from backend.downloader.metadata_extractor import (
@@ -199,6 +452,12 @@ async def download_fic(
                 metadata=metadata,
                 chapters=chapters,
             )
+
+        return DownloadResult(
+            epub_path="",
+            success=False,
+            error="All retry attempts exhausted",
+        )
 
     except asyncio.TimeoutError:
         return DownloadResult(
@@ -221,7 +480,7 @@ async def download_fic(
             os.remove(ini_path)
 
 
-# Fetches metadata only without downloading the full content
+# Fetches metadata only without downloading the full fic
 async def get_story_metadata(
     url: str,
     site_key: str = "unknown",
@@ -259,7 +518,7 @@ async def get_story_metadata(
 
             try:
                 return _json.loads(stdout)
-            
+
             except _json.JSONDecodeError:
                 return _parse_meta_output(stdout)
 
@@ -277,8 +536,13 @@ async def update_fic(
     auth_type: str = "none",
     delay_ms: int = 2000,
 ) -> UpdateResult:
+    import shutil
+
     os.makedirs(output_dir, exist_ok=True)
     ini_path = _build_personal_ini(output_dir, auth_data=auth_data, auth_type=auth_type, delay_ms=delay_ms, site_key=site_key)
+
+    work_epub = os.path.join(output_dir, os.path.basename(existing_epub))
+    shutil.copy2(existing_epub, work_epub)
 
     from backend.core.config import settings as app_settings
     from backend.services.source_service import SUPPORTED_SITES
@@ -296,7 +560,8 @@ async def update_fic(
                 "--non-interactive",
                 "--config", ini_path,
                 "--update-epub",
-                existing_epub,
+                work_epub,
+                "--json-meta-file",
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=output_dir,
@@ -346,6 +611,12 @@ async def update_fic(
                 metadata=metadata,
                 has_updates=has_updates,
             )
+
+        return UpdateResult(
+            epub_path=existing_epub,
+            success=False,
+            error="All retry attempts exhausted",
+        )
 
     except asyncio.TimeoutError:
         return UpdateResult(

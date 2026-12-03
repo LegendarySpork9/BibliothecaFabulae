@@ -5,6 +5,7 @@ import {
 } from "@tanstack/react-query";
 import { useState } from "react";
 
+import { CardSkeleton } from "../../components/ui/LoadingSkeleton";
 import { getSettings, updateStoragePath } from "../../api/settings";
 import { getStorageInfo } from "../../api/storage";
 import { useToast } from "../../hooks/useToast";
@@ -28,15 +29,19 @@ export function StorageSettingsPage() {
   const [editing, setEditing] = useState(false);
   const [newPath, setNewPath] = useState("");
 
-  const { data: settings } = useQuery({
+  const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
   });
 
-  const { data: storage } = useQuery({
+  const storageQuery = useQuery({
     queryKey: ["storage"],
     queryFn: getStorageInfo,
   });
+
+  const settings = settingsQuery.data;
+  const storage = storageQuery.data;
+  const isLoading = settingsQuery.isLoading || storageQuery.isLoading;
 
   const mutation = useMutation({
     mutationFn: (path: string) => updateStoragePath(path),
@@ -48,6 +53,10 @@ export function StorageSettingsPage() {
     },
     onError: () => showToast("Failed to update storage path", "error"),
   });
+
+  if (isLoading) {
+    return <CardSkeleton />;
+  }
 
   return (
     <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6 space-y-6">

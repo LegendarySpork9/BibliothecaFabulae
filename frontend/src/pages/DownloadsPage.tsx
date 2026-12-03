@@ -16,6 +16,7 @@ import {
   getDownloads,
 } from "../api/fics";
 import { ToastContext } from "../contexts/ToastContext";
+import { ListSkeleton } from "../components/ui/LoadingSkeleton";
 import type { DownloadJob } from "../types/fic";
 
 function formatDateTime(iso: string | null | undefined): string {
@@ -303,8 +304,8 @@ export function DownloadsPage() {
       </div>
 
       {isLoading ? (
-        <div className="text-center py-12 text-gray-500 dark:text-gray-400">
-          Loading...
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4">
+          <ListSkeleton rows={5} />
         </div>
       ) : jobs.length === 0 ? (
         <div className="text-center py-16 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg">

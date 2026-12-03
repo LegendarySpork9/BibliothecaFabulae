@@ -34,7 +34,7 @@ export function DashboardPage() {
   const queryClient = useQueryClient();
   const [showImport, setShowImport] = useState(false);
 
-  const { data: storage } = useQuery({
+  const { data: storage, isLoading: loadingStorage } = useQuery({
     queryKey: ["storage"],
     queryFn: getStorageInfo,
   });
@@ -44,17 +44,17 @@ export function DashboardPage() {
     queryFn: getStorageWarnings,
   });
 
-  const { data: notifications } = useQuery({
+  const { data: notifications, isLoading: loadingNotifications } = useQuery({
     queryKey: ["notifications", "recent"],
     queryFn: () => getNotifications({ limit: 5 }),
   });
 
-  const { data: ficsData } = useQuery({
+  const { data: ficsData, isLoading: loadingFics } = useQuery({
     queryKey: ["fics", "dashboard"],
-    queryFn: () => getFics({ sort: "-date_archived", limit: 5 }),
+    queryFn: () => getFics({ sort: "-date_archived", limit: 9 }),
   });
 
-  const { data: sources = [] } = useQuery({
+  const { data: sources = [], isLoading: loadingSources } = useQuery({
     queryKey: ["sources"],
     queryFn: getSources,
   });
@@ -70,6 +70,8 @@ export function DashboardPage() {
       showToast("Failed to start import", "error");
     },
   });
+
+  const isLoading = loadingStorage || loadingFics || loadingSources || loadingNotifications;
 
   const usagePercent = storage
     ? Math.round((storage.storage_used_bytes / storage.disk_free_bytes) * 100)
@@ -134,7 +136,11 @@ export function DashboardPage() {
               <BookOpen className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{totalFics}</p>
+              {isLoading ? (
+                <div className="h-8 w-12 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+              ) : (
+                <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{totalFics}</p>
+              )}
               <p className="text-xs text-gray-500 dark:text-gray-400">Fics Archived</p>
             </div>
           </div>
@@ -149,7 +155,11 @@ export function DashboardPage() {
               <Globe className="h-5 w-5 text-green-600 dark:text-green-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{sources.length}</p>
+              {isLoading ? (
+                <div className="h-8 w-8 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+              ) : (
+                <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">{sources.length}</p>
+              )}
               <p className="text-xs text-gray-500 dark:text-gray-400">Sources Configured</p>
             </div>
           </div>
@@ -161,9 +171,13 @@ export function DashboardPage() {
               <HardDrive className="h-5 w-5 text-purple-600 dark:text-purple-400" />
             </div>
             <div>
-              <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">
-                {storage ? formatBytes(storage.storage_used_bytes) : "—"}
-              </p>
+              {isLoading ? (
+                <div className="h-8 w-16 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+              ) : (
+                <p className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+                  {storage ? formatBytes(storage.storage_used_bytes) : "—"}
+                </p>
+              )}
               <p className="text-xs text-gray-500 dark:text-gray-400">Storage Used</p>
             </div>
           </div>
@@ -172,14 +186,23 @@ export function DashboardPage() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Source Health */}
-        {sources.length > 0 && (
-          <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <Globe className="h-5 w-5 text-gray-400" />
-              <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-                Source Health
-              </h2>
+        <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6">
+          <div className="flex items-center gap-2 mb-4">
+            <Globe className="h-5 w-5 text-gray-400" />
+            <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
+              Source Health
+            </h2>
+          </div>
+          {isLoading ? (
+            <div className="space-y-3">
+              {[1, 2].map((i) => (
+                <div key={i} className="flex items-center justify-between">
+                  <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                  <div className="h-4 w-12 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                </div>
+              ))}
             </div>
+          ) : sources.length > 0 ? (
             <div className="space-y-2">
               {sources.map((source) => (
                 <div key={source.id} className="flex items-center justify-between text-sm">
@@ -197,8 +220,10 @@ export function DashboardPage() {
                 </div>
               ))}
             </div>
-          </div>
-        )}
+          ) : (
+            <p className="text-gray-400 text-sm">No sources configured yet.</p>
+          )}
+        </div>
 
         {/* Storage Card */}
         <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6">
@@ -223,8 +248,12 @@ export function DashboardPage() {
               </div>
             </>
           ) : (
-            <div className="h-20 flex items-center justify-center text-gray-400">
-              Loading...
+            <div className="space-y-3">
+              <div className="flex justify-between">
+                <div className="h-4 w-24 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                <div className="h-4 w-28 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+              </div>
+              <div className="h-3 rounded-full bg-gray-200 dark:bg-gray-700 animate-pulse" />
             </div>
           )}
         </div>
@@ -238,7 +267,16 @@ export function DashboardPage() {
             </h2>
           </div>
 
-          {ficsData?.items.length ? (
+          {isLoading ? (
+            <div className="space-y-3">
+              {[1, 2, 3, 4, 5].map((i) => (
+                <div key={i} className="flex items-center justify-between">
+                  <div className="h-4 w-48 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                  <div className="h-4 w-10 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                </div>
+              ))}
+            </div>
+          ) : ficsData?.items.length ? (
             <ul className="space-y-2">
               {ficsData.items.map((fic) => (
                 <li key={fic.id}>
@@ -268,7 +306,19 @@ export function DashboardPage() {
             </h2>
           </div>
 
-          {notifications?.items.length ? (
+          {isLoading ? (
+            <div className="space-y-4">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="flex items-start gap-3">
+                  <div className="mt-1 h-2 w-2 rounded-full bg-gray-200 dark:bg-gray-700 animate-pulse shrink-0" />
+                  <div className="space-y-1.5 flex-1">
+                    <div className="h-4 w-32 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                    <div className="h-3 w-56 rounded bg-gray-200 dark:bg-gray-700 animate-pulse" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : notifications?.items.length ? (
             <ul className="space-y-3">
               {notifications.items.map((n) => (
                 <li

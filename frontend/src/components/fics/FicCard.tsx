@@ -3,13 +3,19 @@ import {
   BookOpen,
   CheckCircle,
   Clock,
+  Heart,
 } from "lucide-react";
+import { useContext } from "react";
 import { Link } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 
+import { toggleFavourite } from "../../api/fics";
+import { ToastContext } from "../../contexts/ToastContext";
 import type { FicSummary } from "../../types/fic";
 
 interface FicCardProps {
   fic: FicSummary;
+  fromPath?: string;
 }
 
 const siteLabels: Record<string, string> = {
@@ -40,10 +46,23 @@ function formatWordCount(count: number | null): string {
   return count.toString();
 }
 
-export function FicCard({ fic }: FicCardProps) {
+export function FicCard({ fic, fromPath }: FicCardProps) {
+  const { showToast } = useContext(ToastContext);
+  const queryClient = useQueryClient();
+
+  const favouriteMutation = useMutation({
+    mutationFn: () => toggleFavourite(fic.id),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["fics"] });
+    },
+    onError: () => {
+      showToast("Failed to update favourite", "error");
+    },
+  });
+
   return (
     <Link
-      to={`/library/${fic.id}`}
+      to={`/library/${fic.id}${fromPath ? `?from=${encodeURIComponent(fromPath)}` : ""}`}
       className="block bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:border-indigo-300 dark:hover:border-indigo-600 transition-colors"
     >
       <div className="flex items-start justify-between gap-2 mb-2">
@@ -51,6 +70,24 @@ export function FicCard({ fic }: FicCardProps) {
           {fic.title}
         </h3>
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              favouriteMutation.mutate();
+            }}
+            disabled={favouriteMutation.isPending}
+            className="p-0.5 rounded hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+            title={fic.is_favourite ? "Remove from favourites" : "Add to favourites"}
+          >
+            <Heart
+              className={`h-4 w-4 ${
+                fic.is_favourite
+                  ? "fill-red-500 text-red-500"
+                  : "text-gray-400 hover:text-red-400"
+              }`}
+            />
+          </button>
           {!fic.is_source_available && (
             <span title="Unavailable at source">
               <AlertTriangle className="h-4 w-4 text-amber-500" />

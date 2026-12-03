@@ -65,6 +65,7 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
             logger.info("Startup purge: removed %d old download jobs", purged)
 
     _add_job("download_cleanup", _run_download_cleanup, "0 7 * * *")
+    _add_job("log_purge", _run_log_purge, "0 4 * * *")
 
     logger.info("Scheduler initialised with %d source(s)", len(sources))
 
@@ -198,6 +199,26 @@ async def _run_update_check(source_id: int) -> None:
         except Exception:
             await db.rollback()
             logger.exception("Scheduled update check failed for source %d", source_id)
+
+
+# Scheduled task: purges old system log entries
+async def _run_log_purge() -> None:
+    if _session_factory is None:
+        return
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.system_log_service import purge_old_logs
+
+            purged = await purge_old_logs(db)
+            await db.commit()
+
+            if purged:
+                logger.info("Daily purge: removed %d old system log entries", purged)
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Log purge job failed")
 
 
 # Scheduled task: purges old completed download jobs
