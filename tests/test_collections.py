@@ -235,3 +235,103 @@ async def test_list_collections_filtered(client: AsyncClient, db_session: AsyncS
 
         assert "User Col" in names
         assert "Source Col" not in names
+
+
+@pytest.mark.asyncio
+async def test_toggle_collection_favourite(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        col_resp = await client.post("/api/collections", json={"name": "Fav Col"}, headers=headers)
+        col_id = col_resp.json()["id"]
+
+        resp = await client.patch(f"/api/collections/{col_id}/favourite", headers=headers)
+
+        assert resp.status_code == 200
+        assert resp.json()["is_favourite"] is True
+
+        resp2 = await client.patch(f"/api/collections/{col_id}/favourite", headers=headers)
+
+        assert resp2.status_code == 200
+        assert resp2.json()["is_favourite"] is False
+
+
+@pytest.mark.asyncio
+async def test_get_collection_fics_sorted_by_title(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        fic_b_id = await _create_fic(db_session, tmp, "111")
+        fic_a_id = await _create_fic(db_session, tmp, "222")
+        await db_session.commit()
+
+        col_resp = await client.post("/api/collections", json={"name": "Sorted Col"}, headers=headers)
+        col_id = col_resp.json()["id"]
+
+        await client.post(f"/api/collections/{col_id}/fics/{fic_b_id}", headers=headers)
+        await client.post(f"/api/collections/{col_id}/fics/{fic_a_id}", headers=headers)
+
+        resp = await client.get(f"/api/collections/{col_id}/fics?sort=title", headers=headers)
+
+        assert resp.status_code == 200
+        titles = [item["title"] for item in resp.json()["items"]]
+        assert titles == sorted(titles)
+
+
+@pytest.mark.asyncio
+async def test_update_collection_name_and_description(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Original Name", "description": "Original description"},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        resp = await client.patch(
+            f"/api/collections/{col_id}",
+            json={"name": "Updated Name", "description": "Updated description"},
+            headers=headers,
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["name"] == "Updated Name"
+        assert resp.json()["description"] == "Updated description"
+
+
+@pytest.mark.asyncio
+async def test_delete_collection_with_fics(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        fic_id = await _create_fic(db_session, tmp)
+        await db_session.commit()
+
+        col_resp = await client.post("/api/collections", json={"name": "To Delete"}, headers=headers)
+        col_id = col_resp.json()["id"]
+
+        await client.post(f"/api/collections/{col_id}/fics/{fic_id}", headers=headers)
+
+        del_resp = await client.delete(f"/api/collections/{col_id}", headers=headers)
+        assert del_resp.status_code == 204
+
+        fic_resp = await client.get(f"/api/fics/{fic_id}", headers=headers)
+        assert fic_resp.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_get_collection_fics_empty(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        col_resp = await client.post("/api/collections", json={"name": "Empty Col"}, headers=headers)
+        col_id = col_resp.json()["id"]
+
+        resp = await client.get(f"/api/collections/{col_id}/fics", headers=headers)
+
+        assert resp.status_code == 200
+        assert resp.json()["total"] == 0
+        assert resp.json()["items"] == []

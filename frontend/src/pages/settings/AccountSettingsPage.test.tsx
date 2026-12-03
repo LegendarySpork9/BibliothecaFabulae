@@ -52,37 +52,37 @@ function renderPage() {
 }
 
 describe("AccountSettingsPage", () => {
-  it("renders Account heading", () => {
+  it("renders Account heading", async () => {
     renderPage();
 
-    expect(screen.getByText("Account")).toBeInTheDocument();
+    expect(await screen.findByText("Account")).toBeInTheDocument();
   });
 
-  it("renders Change Password heading", () => {
+  it("renders Change Password heading", async () => {
     renderPage();
 
-    expect(screen.getByText("Change Password")).toBeInTheDocument();
+    expect(await screen.findByText("Change Password")).toBeInTheDocument();
   });
 
-  it("renders Two-Factor Authentication heading", () => {
+  it("renders Two-Factor Authentication heading", async () => {
     renderPage();
 
     expect(
-      screen.getByText("Two-Factor Authentication")
+      await screen.findByText("Two-Factor Authentication")
     ).toBeInTheDocument();
   });
 
-  it("renders Active Sessions heading", () => {
+  it("renders Active Sessions heading", async () => {
     renderPage();
 
-    expect(screen.getByText("Active Sessions")).toBeInTheDocument();
+    expect(await screen.findByText("Active Sessions")).toBeInTheDocument();
   });
 
-  it("renders Cloudflare Zero Trust heading", () => {
+  it("renders Cloudflare Zero Trust heading", async () => {
     renderPage();
 
     expect(
-      screen.getByText("Cloudflare Zero Trust")
+      await screen.findByText("Cloudflare Zero Trust")
     ).toBeInTheDocument();
   });
 
@@ -92,31 +92,31 @@ describe("AccountSettingsPage", () => {
     expect(await screen.findByText("admin")).toBeInTheDocument();
   });
 
-  it("renders password input fields", () => {
+  it("renders password input fields", async () => {
     renderPage();
 
     expect(
-      screen.getByPlaceholderText("Current password")
+      await screen.findByPlaceholderText("Current password")
     ).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("New password")
+      await screen.findByPlaceholderText("New password")
     ).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("Confirm new password")
+      await screen.findByPlaceholderText("Confirm new password")
     ).toBeInTheDocument();
   });
 
-  it("renders Update Password button", () => {
+  it("renders Update Password button", async () => {
     renderPage();
 
-    expect(screen.getByText("Update Password")).toBeInTheDocument();
+    expect(await screen.findByText("Update Password")).toBeInTheDocument();
   });
 
-  it("renders Regenerate TOTP Secret button", () => {
+  it("renders Regenerate TOTP Secret button", async () => {
     renderPage();
 
     expect(
-      screen.getByText("Regenerate TOTP Secret")
+      await screen.findByText("Regenerate TOTP Secret")
     ).toBeInTheDocument();
   });
 });

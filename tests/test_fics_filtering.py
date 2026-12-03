@@ -164,3 +164,61 @@ async def test_combine_filters(client: AsyncClient, db_session: AsyncSession):
         assert resp.status_code == 200
         assert resp.json()["total"] == 1
         assert resp.json()["items"][0]["title"] == "Dragon"
+
+
+@pytest.mark.asyncio
+async def test_filter_options_structure(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await _create_fic(db_session, tmp, "111", title="Some Fic", rating="General Audiences")
+        await db_session.commit()
+
+        resp = await client.get("/api/fics/filter-options", headers=headers)
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert "authors" in data
+        assert "fandoms" in data
+        assert "ratings" in data
+        assert "sources" in data
+        assert "tags" in data
+        assert isinstance(data["authors"], list)
+        assert isinstance(data["fandoms"], list)
+        assert isinstance(data["ratings"], list)
+        assert isinstance(data["sources"], list)
+
+
+@pytest.mark.asyncio
+async def test_sort_by_word_count(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+
+        for source_id, word_count in (("501", 500), ("502", 5000), ("503", 1000)):
+            epub_path = os.path.join(tmp, f"fic{source_id}.epub")
+
+            with open(epub_path, "w") as f:
+                f.write("fake")
+
+            result = DownloadResult(
+                epub_path=epub_path,
+                metadata={"title": f"Fic {source_id}", "creators": ["Author"], "subjects": []},
+                chapters=[
+                    {"chapter_number": 1, "title": "Ch1", "html_content": "<p>x</p>", "word_count": word_count},
+                ],
+            )
+            await store_downloaded_fic(
+                db_session, result, "ao3", source_id,
+                f"https://archiveofourown.org/works/{source_id}", "manual_url",
+            )
+
+        await db_session.commit()
+
+        asc_resp = await client.get("/api/fics?sort=word_count", headers=headers)
+        assert asc_resp.status_code == 200
+        asc_counts = [item["word_count"] for item in asc_resp.json()["items"]]
+        assert asc_counts == sorted(asc_counts)
+
+        desc_resp = await client.get("/api/fics?sort=-word_count", headers=headers)
+        assert desc_resp.status_code == 200
+        desc_counts = [item["word_count"] for item in desc_resp.json()["items"]]
+        assert desc_counts == sorted(desc_counts, reverse=True)

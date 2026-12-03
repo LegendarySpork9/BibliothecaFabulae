@@ -31,33 +31,33 @@ function renderPage() {
 }
 
 describe("BackupSettingsPage", () => {
-  it("renders Backup Configuration heading", () => {
+  it("renders Backup Configuration heading", async () => {
     renderPage();
 
-    expect(screen.getByText("Backup Configuration")).toBeInTheDocument();
+    expect(await screen.findByText("Backup Configuration")).toBeInTheDocument();
   });
 
-  it("renders backup location input", () => {
+  it("renders backup location input", async () => {
     renderPage();
 
-    expect(screen.getByText("Backup Location")).toBeInTheDocument();
+    expect(await screen.findByText("Backup Location")).toBeInTheDocument();
     expect(
-      screen.getByPlaceholderText("/path/to/backups")
+      await screen.findByPlaceholderText("/path/to/backups")
     ).toBeInTheDocument();
   });
 
-  it("renders schedule select", () => {
+  it("renders schedule select", async () => {
     renderPage();
 
-    expect(screen.getByText("Schedule")).toBeInTheDocument();
-    expect(screen.getByText("Select schedule")).toBeInTheDocument();
+    expect(await screen.findByText("Schedule")).toBeInTheDocument();
+    expect(await screen.findByText("Select schedule")).toBeInTheDocument();
   });
 
-  it("shows coming in a future update note", () => {
+  it("shows coming in a future update note", async () => {
     renderPage();
 
     expect(
-      screen.getByText(/coming in a future update/)
+      await screen.findByText(/coming in a future update/)
     ).toBeInTheDocument();
   });
 });

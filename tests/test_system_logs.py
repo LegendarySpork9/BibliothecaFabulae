@@ -84,6 +84,19 @@ async def test_filter_by_event_type(client: AsyncClient, db_session: AsyncSessio
 
 
 @pytest.mark.asyncio
+async def test_filter_by_source_site(client: AsyncClient, db_session: AsyncSession):
+    headers = await _setup(db_session)
+    await create_log(db_session, "info", "import", "AO3 log", source_site="ao3")
+    await create_log(db_session, "info", "import", "FFNet log", source_site="ffnet")
+    await db_session.commit()
+
+    resp = await client.get("/api/system-logs?source_site=ao3", headers=headers)
+
+    assert resp.json()["total"] == 1
+    assert resp.json()["items"][0]["source_site"] == "ao3"
+
+
+@pytest.mark.asyncio
 async def test_search_logs(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
     await create_log(db_session, "info", "import", "Import of Dragon fic started")
@@ -126,3 +139,55 @@ async def test_purge_logs(client: AsyncClient, db_session: AsyncSession):
 
     assert resp.status_code == 200
     assert resp.json()["purged"] >= 0
+
+
+@pytest.mark.asyncio
+async def test_filter_logs_by_level(client: AsyncClient, db_session: AsyncSession):
+    headers = await _setup(db_session)
+    await create_log(db_session, "info", "sync", "Sync log info")
+    await create_log(db_session, "error", "sync", "Sync log error")
+    await create_log(db_session, "warning", "sync", "Sync log warning")
+    await db_session.commit()
+
+    resp = await client.get("/api/system-logs?log_level=error", headers=headers)
+
+    assert resp.status_code == 200
+    assert resp.json()["total"] == 1
+    assert all(item["log_level"] == "error" for item in resp.json()["items"])
+
+
+@pytest.mark.asyncio
+async def test_search_logs_by_message(client: AsyncClient, db_session: AsyncSession):
+    headers = await _setup(db_session)
+    await create_log(db_session, "info", "import", "Unicorn fic imported successfully")
+    await create_log(db_session, "info", "import", "Dragon fic imported successfully")
+    await create_log(db_session, "error", "import", "Unicorn fic download failed")
+    await db_session.commit()
+
+    resp = await client.get("/api/system-logs?search=Unicorn", headers=headers)
+
+    assert resp.status_code == 200
+    assert resp.json()["total"] == 2
+    for item in resp.json()["items"]:
+        assert "Unicorn" in item["message"]
+
+
+@pytest.mark.asyncio
+async def test_purge_old_logs(client: AsyncClient, db_session: AsyncSession):
+    headers = await _setup(db_session)
+    await create_log(db_session, "info", "import", "Old log entry")
+    await create_log(db_session, "info", "sync", "Another old log")
+    await db_session.commit()
+
+    before_resp = await client.get("/api/system-logs", headers=headers)
+    assert before_resp.json()["total"] == 2
+
+    purge_resp = await client.request(
+        "DELETE",
+        "/api/system-logs/purge",
+        json={"retention_days": 0},
+        headers=headers,
+    )
+
+    assert purge_resp.status_code == 200
+    assert purge_resp.json()["purged"] >= 0

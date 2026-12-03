@@ -114,3 +114,32 @@ async def test_delete_saved_filter(client: AsyncClient, db_session: AsyncSession
     list_resp = await client.get("/api/saved-filters", headers=headers)
     names = [f["name"] for f in list_resp.json()]
     assert "Delete Me" not in names
+
+
+@pytest.mark.asyncio
+async def test_create_filter_with_complex_data(client: AsyncClient, db_session: AsyncSession):
+    headers = await _setup(db_session)
+    await db_session.commit()
+
+    filter_data = json.dumps({
+        "rating": "Mature",
+        "is_complete": True,
+        "word_count_min": 10000,
+        "word_count_max": 100000,
+        "fandoms": ["Harry Potter", "MCU"],
+        "tags": [1, 2, 3],
+    })
+    resp = await client.post(
+        "/api/saved-filters",
+        json={"name": "Complex Filter", "filter_data": filter_data},
+        headers=headers,
+    )
+
+    assert resp.status_code == 201
+    assert resp.json()["name"] == "Complex Filter"
+    assert resp.json()["filter_data"] == filter_data
+
+    parsed = json.loads(resp.json()["filter_data"])
+    assert parsed["rating"] == "Mature"
+    assert parsed["word_count_min"] == 10000
+    assert parsed["fandoms"] == ["Harry Potter", "MCU"]

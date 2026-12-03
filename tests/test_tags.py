@@ -197,3 +197,26 @@ async def test_remove_tag_from_fic(client: AsyncClient, db_session: AsyncSession
         fic_resp = await client.get(f"/api/fics/{fic_id}", headers=headers)
         tag_names = [t["name"] for t in fic_resp.json()["tags"]]
         assert "Remove Me" not in tag_names
+
+
+@pytest.mark.asyncio
+async def test_list_tags_filtered_by_type(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+
+        db_session.add(Tag(name="Canon Pairing", tag_type="source"))
+        db_session.add(Tag(name="Alternate Universe", tag_type="source"))
+        await db_session.flush()
+        await db_session.commit()
+
+        await client.post("/api/tags", json={"name": "Personal Fave"}, headers=headers)
+        await client.post("/api/tags", json={"name": "Re-read"}, headers=headers)
+
+        resp = await client.get("/api/tags?tag_type=user_defined", headers=headers)
+        assert resp.status_code == 200
+        names = [t["name"] for t in resp.json()]
+
+        assert "Personal Fave" in names
+        assert "Re-read" in names
+        assert "Canon Pairing" not in names
+        assert "Alternate Universe" not in names
