@@ -3,21 +3,28 @@ import {
   Bell,
   BellRing,
   BookOpen,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
+  FolderOpen,
   Globe,
   Globe2,
-  RefreshCw,
   HardDrive,
+  Heart,
   LayoutDashboard,
+  ListChecks,
   LogOut,
   Mail,
   Palette,
+  RefreshCw,
+  ScrollText,
+  Search,
+  Tags,
   UserCircle,
   X,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 
@@ -41,6 +48,7 @@ export function Sidebar({
 }: SidebarProps) {
   const location = useLocation();
   const { logout } = useAuth();
+  const [libraryExpanded, setLibraryExpanded] = useState(true);
 
   const { data: unreadData } = useQuery({
     queryKey: ["notifications", "unread-count"],
@@ -78,10 +86,63 @@ export function Sidebar({
             label="Dashboard"
             collapsed={collapsed}
           />
+
+          {!collapsed ? (
+            <div>
+              <button
+                onClick={() => setLibraryExpanded(!libraryExpanded)}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              >
+                <BookOpen className="h-5 w-5 shrink-0" />
+                <span className="flex-1 text-left">Library</span>
+                {libraryExpanded ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </button>
+              {libraryExpanded && (
+                <div className="ml-6 mt-1 space-y-0.5">
+                  <SidebarLink
+                    to="/library"
+                    icon={BookOpen}
+                    label="All Fics"
+                    collapsed={false}
+                  />
+                  <SidebarLink
+                    to="/library?favourites=true"
+                    icon={Heart}
+                    label="Favourites"
+                    collapsed={false}
+                  />
+                  <SidebarLink
+                    to="/library/collections"
+                    icon={FolderOpen}
+                    label="Collections"
+                    collapsed={false}
+                  />
+                  <SidebarLink
+                    to="/library/bulk"
+                    icon={ListChecks}
+                    label="Bulk Operations"
+                    collapsed={false}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <SidebarLink
+              to="/library"
+              icon={BookOpen}
+              label="Library"
+              collapsed={collapsed}
+            />
+          )}
+
           <SidebarLink
-            to="/library"
-            icon={BookOpen}
-            label="Library"
+            to="/search"
+            icon={Search}
+            label="Search"
             collapsed={collapsed}
           />
           <SidebarLink
@@ -164,6 +225,18 @@ export function Sidebar({
             to="/settings/notifications"
             icon={BellRing}
             label="Notification Prefs"
+            collapsed={collapsed}
+          />
+          <SidebarLink
+            to="/settings/tags"
+            icon={Tags}
+            label="Tags"
+            collapsed={collapsed}
+          />
+          <SidebarLink
+            to="/settings/logs"
+            icon={ScrollText}
+            label="System Logs"
             collapsed={collapsed}
           />
         </nav>

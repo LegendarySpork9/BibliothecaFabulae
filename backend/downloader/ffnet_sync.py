@@ -15,6 +15,7 @@ from backend.models.source import BookmarkSyncState, Source
 from backend.services.download_job_service import create_job, update_job_status
 from backend.services.fic_service import store_downloaded_fic
 from backend.services.notification_service import create_notification
+from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,8 @@ def _fetch_ffnet_favourites_sync(profile_url: str, delay_ms: int, cookies: str |
 # Performs an FFNet favourites sync for a configured source
 async def sync_ffnet_favourites(db: AsyncSession, source_id: int) -> SyncResult:
     result = SyncResult()
+
+    await create_log(db, "info", "sync", "FFNet favourites sync started", source_site="ffnet")
 
     source_row = await db.execute(select(Source).where(Source.id == source_id))
     source = source_row.scalar_one_or_none()
@@ -250,6 +253,8 @@ async def sync_ffnet_favourites(db: AsyncSession, source_id: int) -> SyncResult:
                 message=f"Found {result.total_found}: {result.total_new} new, {result.total_skipped} already archived.",
                 severity="success",
             )
+            await create_log(db, "info", "sync", f"FFNet sync complete: {result.total_found} found, {result.total_new} new", source_site="ffnet",
+                             details=json.dumps({"total_found": result.total_found, "new": result.total_new, "skipped": result.total_skipped, "failed": result.total_failed}))
 
     except Exception as e:
         logger.exception("FFNet favourites sync failed")
@@ -266,5 +271,7 @@ async def sync_ffnet_favourites(db: AsyncSession, source_id: int) -> SyncResult:
             message=str(e),
             severity="error",
         )
+        await create_log(db, "error", "sync", f"FFNet sync failed: {e}", source_site="ffnet",
+                         details=json.dumps({"error": str(e)}))
 
     return result

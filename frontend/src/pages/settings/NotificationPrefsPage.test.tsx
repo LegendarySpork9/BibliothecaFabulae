@@ -30,19 +30,19 @@ function renderPage() {
 }
 
 describe("NotificationPrefsPage", () => {
-  it("renders table headers", () => {
+  it("renders table headers", async () => {
     renderPage();
 
-    expect(screen.getByText("Type")).toBeInTheDocument();
-    expect(screen.getByText("UI")).toBeInTheDocument();
-    expect(screen.getByText("Email")).toBeInTheDocument();
+    expect(await screen.findByText("Type")).toBeInTheDocument();
+    expect(await screen.findByText("UI")).toBeInTheDocument();
+    expect(await screen.findByText("Email")).toBeInTheDocument();
   });
 
-  it("shows SMTP not configured message", () => {
+  it("shows SMTP not configured message", async () => {
     renderPage();
 
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Email toggles are disabled because SMTP is not configured."
       )
     ).toBeInTheDocument();

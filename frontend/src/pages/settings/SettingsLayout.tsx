@@ -2,11 +2,14 @@ import clsx from "clsx";
 import {
   Archive,
   BellRing,
+  FolderOpen,
   Globe,
   HardDrive,
   Mail,
   Palette,
   RefreshCw,
+  ScrollText,
+  Tags,
   UserCircle,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
@@ -20,6 +23,9 @@ const tabs = [
   { to: "/settings/backup", label: "Backup", icon: Archive },
   { to: "/settings/smtp", label: "SMTP", icon: Mail },
   { to: "/settings/notifications", label: "Notifications", icon: BellRing },
+  { to: "/settings/collections", label: "Collections", icon: FolderOpen },
+  { to: "/settings/tags", label: "Tags", icon: Tags },
+  { to: "/settings/logs", label: "System Logs", icon: ScrollText },
 ];
 
 export function SettingsLayout() {

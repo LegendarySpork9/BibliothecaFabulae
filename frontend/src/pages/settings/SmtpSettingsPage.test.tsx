@@ -37,16 +37,16 @@ function renderPage() {
 }
 
 describe("SmtpSettingsPage", () => {
-  it("renders SMTP Configuration heading", () => {
+  it("renders SMTP Configuration heading", async () => {
     renderPage();
 
-    expect(screen.getByText("SMTP Configuration")).toBeInTheDocument();
+    expect(await screen.findByText("SMTP Configuration")).toBeInTheDocument();
   });
 
-  it("shows Not configured when no SMTP", () => {
+  it("shows Not configured when no SMTP", async () => {
     renderPage();
 
-    expect(screen.getByText("Not configured")).toBeInTheDocument();
+    expect(await screen.findByText("Not configured")).toBeInTheDocument();
   });
 
   it("renders Host and Port input fields", async () => {
@@ -63,16 +63,16 @@ describe("SmtpSettingsPage", () => {
     expect(screen.getByText("Password")).toBeInTheDocument();
   });
 
-  it("renders Save and Test buttons", () => {
+  it("renders Save and Test buttons", async () => {
     renderPage();
 
-    expect(screen.getByText("Save")).toBeInTheDocument();
-    expect(screen.getByText("Test")).toBeInTheDocument();
+    expect(await screen.findByText("Save")).toBeInTheDocument();
+    expect(await screen.findByText("Test")).toBeInTheDocument();
   });
 
-  it("renders Use TLS checkbox", () => {
+  it("renders Use TLS checkbox", async () => {
     renderPage();
 
-    expect(screen.getByText("Use TLS")).toBeInTheDocument();
+    expect(await screen.findByText("Use TLS")).toBeInTheDocument();
   });
 });

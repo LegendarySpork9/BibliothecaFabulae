@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
+import { ToastContext } from "../../../contexts/ToastContext";
 import type { FicSummary } from "../../../types/fic";
 import { FicCard } from "../FicCard";
 
@@ -24,11 +26,25 @@ function makeFic(overrides?: Partial<FicSummary>): FicSummary {
   };
 }
 
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { retry: false } },
+});
+
+const toastValue = {
+  showToast: () => {},
+  toasts: [],
+  dismissToast: () => {},
+};
+
 function renderFicCard(fic: FicSummary) {
   return render(
-    <MemoryRouter>
-      <FicCard fic={fic} />
-    </MemoryRouter>
+    <QueryClientProvider client={queryClient}>
+      <ToastContext.Provider value={toastValue}>
+        <MemoryRouter>
+          <FicCard fic={fic} />
+        </MemoryRouter>
+      </ToastContext.Provider>
+    </QueryClientProvider>
   );
 }
 

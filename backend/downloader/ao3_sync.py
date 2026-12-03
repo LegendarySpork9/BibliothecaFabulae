@@ -3,7 +3,6 @@ import asyncio
 import json
 import logging
 import tempfile
-import time
 from dataclasses import dataclass, field
 
 from sqlalchemy import select
@@ -14,6 +13,7 @@ from backend.models.settings import Settings
 from backend.models.source import BookmarkSyncState, Source
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
+from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -23,15 +23,25 @@ logger = logging.getLogger(__name__)
 class SyncResult:
     total_found: int = 0
     total_new: int = 0
-    total_skipped: int = 0
+    total_unchanged: int = 0
+    total_updated: int = 0
+    total_not_archived: int = 0
     total_failed: int = 0
+    total_rec_updated: int = 0
+    total_collection_linked: int = 0
     errors: list[str] = field(default_factory=list)
     success: bool = True
+
+    @property
+    def total_skipped(self) -> int:
+        return self.total_unchanged + self.total_not_archived
 
 
 # Performs a full AO3 bookmark sync for a configured source
 async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
     result = SyncResult()
+
+    await create_log(db, "info", "sync", "AO3 sync started", source_site="ao3")
 
     source_row = await db.execute(select(Source).where(Source.id == source_id))
     source = source_row.scalar_one_or_none()
@@ -81,30 +91,63 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
     sync_state.sync_status = "syncing"
     sync_state.sync_progress_current = 0
     sync_state.sync_progress_total = None
-    sync_state.sync_message = "Fetching bookmarks from AO3..."
+    sync_state.sync_message = ""
     await db.flush()
     await db.commit()
 
     try:
-        bookmarks = await asyncio.to_thread(
-            _fetch_ao3_bookmarks_sync,
-            auth_data, source.auth_type, delay_ms,
+        from backend.downloader.fanficfare_wrapper import _prepare_ao3_flaresolverr_session
+        from backend.core.config import settings as app_settings
+
+        creds = json.loads(auth_data)
+
+        if source.auth_type == "credentials" and app_settings.FLARESOLVERR_URL:
+            try:
+                await _prepare_ao3_flaresolverr_session(
+                    creds["username"], creds["password"], app_settings.FLARESOLVERR_URL
+                )
+
+            except Exception:
+                logger.warning("Could not pre-authenticate FlareSolverr for AO3 sync")
+
+        async def _update_status(message: str) -> None:
+            sync_state.sync_message = message
+            await db.flush()
+            await db.commit()
+
+        async def _reauth():
+            await _prepare_ao3_flaresolverr_session(
+                creds["username"], creds["password"], app_settings.FLARESOLVERR_URL
+            )
+
+        from backend.services.sync_service import is_sync_cancelled
+
+        await asyncio.sleep(delay_ms / 1000 * 2)
+        bookmarks = await _fetch_ao3_bookmarks_via_flaresolverr(
+            app_settings.FLARESOLVERR_URL, creds.get("username", ""), delay_ms,
+            status_callback=_update_status, reauth_fn=_reauth,
+            cancel_check=lambda: is_sync_cancelled("ao3"),
         )
         result.total_found = len(bookmarks)
 
-        sync_state.sync_progress_total = result.total_found
+        from sqlalchemy import func as sa_func
+
+        fic_count_result = await db.execute(
+            select(sa_func.count(Fic.id)).where(
+                Fic.source_site == "ao3", Fic.is_source_available == True  # noqa: E712
+            )
+        )
+        update_check_count = fic_count_result.scalar() or 0
+
+        sync_state.sync_progress_total = result.total_found + update_check_count
         sync_state.sync_message = f"Found {result.total_found} bookmarks"
         await db.flush()
         await db.commit()
 
-        for i, bookmark in enumerate(bookmarks):
-            from backend.services.sync_service import is_sync_cancelled
+        newly_downloaded_ids: set[int] = set()
 
+        for i, bookmark in enumerate(bookmarks):
             if is_sync_cancelled("ao3"):
-                sync_state.sync_status = "idle"
-                sync_state.sync_message = f"Cancelled — {result.total_new} new, {result.total_skipped} skipped"
-                await db.flush()
-                await db.commit()
                 break
 
             work_url = bookmark.get("url", "")
@@ -117,18 +160,61 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                 select(Fic).where(Fic.source_site == "ao3", Fic.source_id == work_id)
             )
 
-            if existing.scalar_one_or_none() is not None:
-                result.total_skipped += 1
+            existing_fic = existing.scalar_one_or_none()
+
+            if existing_fic is not None:
+                fic_changed = False
+
+                new_rec = bool(bookmark.get("recommended"))
+
+                if existing_fic.bookmark_rec != new_rec:
+                    result.total_rec_updated += 1
+                    fic_changed = True
+
+                existing_fic.bookmark_rec = new_rec
+
+                new_private = bool(bookmark.get("private"))
+
+                if existing_fic.bookmark_private != new_private:
+                    fic_changed = True
+
+                existing_fic.bookmark_private = new_private
+
+                if bookmark.get("bookmark_tags"):
+                    new_tags = json.dumps(bookmark["bookmark_tags"])
+
+                    if existing_fic.bookmark_tags_json != new_tags:
+                        fic_changed = True
+
+                    existing_fic.bookmark_tags_json = new_tags
+
+                if bookmark.get("series_id"):
+                    await _link_fic_to_series_collection(
+                        db, existing_fic.id, bookmark,
+                    )
+                    result.total_collection_linked += 1
+
+                if fic_changed:
+                    result.total_updated += 1
+
+                else:
+                    result.total_unchanged += 1
+
                 sync_state.sync_progress_current = i + 1
 
-                if (i + 1) % 5 == 0:
-                    sync_state.sync_message = f"Processing {i + 1}/{result.total_found} — {result.total_new} new, {result.total_skipped} skipped"
+                if (i + 1) % 50 == 0:
+                    sync_state.sync_message = f"Processing bookmarks — {i + 1}/{result.total_found}"
                     await db.flush()
                     await db.commit()
 
                 continue
 
             from backend.services.download_job_service import create_job, update_job_status
+
+            sync_state.sync_progress_current = i + 1
+            sync_state.sync_message = f"Downloading — {i + 1}/{result.total_found} ({work_id})"
+            await db.flush()
+            await db.commit()
 
             job = await create_job(db, work_url, source_site="ao3", source_id=work_id)
             await db.flush()
@@ -155,6 +241,25 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                         fic = await store_downloaded_fic(
                             db, dl_result, "ao3", work_id, work_url, "bookmark_sync",
                         )
+
+                        newly_downloaded_ids.add(fic.id)
+
+                        if bookmark.get("recommended"):
+                            fic.bookmark_rec = True
+
+                        if bookmark.get("private"):
+                            fic.bookmark_private = True
+
+                        if bookmark.get("bookmark_tags"):
+                            fic.bookmark_tags_json = json.dumps(bookmark["bookmark_tags"])
+
+                        if bookmark.get("series_id"):
+                            await _link_fic_to_series_collection(
+                                db, fic.id, bookmark,
+                            )
+
+                        await db.flush()
+
                         await update_job_status(
                             db, job.id, "complete", "Import complete",
                             fic_title=fic.title, fic_id=fic.id,
@@ -174,17 +279,16 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                 result.errors.append(f"Error: {work_url}: {str(e)}")
 
             sync_state.sync_progress_current = i + 1
-            sync_state.sync_message = f"Processing {i + 1}/{result.total_found} — {result.total_new} new, {result.total_skipped} skipped"
+            sync_state.sync_message = f"Processing bookmarks — {i + 1}/{result.total_found}"
             await db.flush()
             await db.commit()
 
         from backend.core.utils import utcnow
 
+        cancelled = is_sync_cancelled("ao3")
+
         sync_state.total_bookmarks = result.total_found
-        sync_state.total_synced += result.total_new
         sync_state.last_synced = utcnow()
-        sync_state.sync_status = "idle"
-        sync_state.sync_message = f"Complete: {result.total_new} new, {result.total_skipped} skipped, {result.total_failed} failed"
 
         if bookmarks:
             sync_state.last_bookmark_id = bookmarks[-1].get("work_id")
@@ -193,18 +297,141 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
             source.auth_status = "valid"
             source.auth_last_checked = utcnow()
 
-        await db.flush()
+        notify_parts = []
+        if result.total_new:
+            notify_parts.append(f"{result.total_new} new")
 
-        await create_notification(
-            db, type="sync_complete",
-            title="AO3 Bookmark Sync Complete",
-            message=f"Found {result.total_found} bookmarks: {result.total_new} new, {result.total_skipped} already archived.",
-            severity="success",
-        )
+        if result.total_updated:
+            notify_parts.append(f"{result.total_updated} updated")
 
-        from backend.services.update_service import check_all_fic_updates
+        if result.total_unchanged:
+            notify_parts.append(f"{result.total_unchanged} already archived")
 
-        await check_all_fic_updates(db, source_site="ao3")
+        if result.total_not_archived:
+            notify_parts.append(f"{result.total_not_archived} not archived")
+
+        if result.total_failed:
+            notify_parts.append(f"{result.total_failed} failed")
+
+        summary = ", ".join(notify_parts) if notify_parts else "no changes"
+
+        if cancelled:
+            logger.info("Sync cancelled: %d found, %d new, %d updated", result.total_found, result.total_new, result.total_updated)
+            sync_state.total_synced = result.total_new + result.total_updated + result.total_unchanged
+
+            sync_state.sync_message = f"Finalising — cancelled"
+            await db.flush()
+            await db.commit()
+
+            await create_log(db, "info", "sync", "AO3 sync cancelled", source_site="ao3",
+                             details=json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived}))
+            await db.flush()
+            await db.commit()
+
+            await create_notification(
+                db, type="sync_complete",
+                title="AO3 Sync Cancelled",
+                message=f"Sync was cancelled after finding {result.total_found} bookmarks.",
+                severity="warning",
+            )
+            await db.flush()
+            await db.commit()
+
+            sync_state.sync_status = "idle"
+            sync_state.sync_message = f"Cancelled: {summary}"
+            await db.flush()
+            await db.commit()
+
+        else:
+            logger.info("Sync loop complete: %d found, %d new, %d updated, %d unchanged, %d not archived, %d failed",
+                        result.total_found, result.total_new, result.total_updated, result.total_unchanged, result.total_not_archived, result.total_failed)
+
+            from backend.services.update_service import check_all_fic_updates
+
+            bookmark_count = result.total_found
+
+            async def _update_check_progress(idx: int, total: int, title: str, status: str) -> None:
+                sync_state.sync_progress_current = bookmark_count + idx + 1
+                if status == "updating":
+                    sync_state.sync_message = f"Updating — {title}"
+
+                elif status == "updated":
+                    sync_state.sync_message = f"Updated — {title}"
+
+                else:
+                    sync_state.sync_message = f"Checking for updates — {idx + 1}/{total} ({title})"
+
+                await db.flush()
+                await db.commit()
+
+            sync_state.sync_message = f"Checking for updates — 0/{update_check_count}"
+            await db.flush()
+            await db.commit()
+
+            update_result = await check_all_fic_updates(
+                db, source_site="ao3", skip_fic_ids=newly_downloaded_ids,
+                progress_callback=_update_check_progress,
+                suppress_notification=True,
+            )
+            await db.flush()
+            await db.commit()
+
+            update_checked = update_result.get("total_checked", 0)
+            update_content_updated = update_result.get("total_updated", 0)
+            update_failed = update_result.get("total_failed", 0)
+
+            sync_state.total_synced = result.total_new + update_checked
+
+            sync_state.sync_message = f"Finalising — writing sync log"
+            await db.flush()
+            await db.commit()
+
+            log_details = {
+                "total_found": result.total_found,
+                "new": result.total_new,
+                "updated": result.total_updated,
+                "unchanged": result.total_unchanged,
+                "not_archived": result.total_not_archived,
+                "failed": result.total_failed,
+                "rec_updated": result.total_rec_updated,
+                "collection_linked": result.total_collection_linked,
+                "update_check": {
+                    "checked": update_checked,
+                    "content_updated": update_content_updated,
+                    "failed": update_failed,
+                },
+                "errors": result.errors[:5],
+            }
+
+            await create_log(db, "info", "sync", f"AO3 sync complete: {summary}", source_site="ao3",
+                             details=json.dumps(log_details))
+            await db.flush()
+            await db.commit()
+
+            sync_state.sync_message = f"Finalising — sending notification"
+            await db.flush()
+            await db.commit()
+
+            notif_msg = f"Found {result.total_found} bookmarks: {summary}."
+            if update_content_updated:
+                notif_msg += f" {update_content_updated} fic{'s' if update_content_updated != 1 else ''} updated with new content."
+
+            if update_checked and not update_content_updated:
+                notif_msg += f" {update_checked} fic{'s' if update_checked != 1 else ''} checked, no content changes."
+
+            await create_notification(
+                db, type="sync_complete",
+                title="AO3 Sync Complete",
+                message=notif_msg,
+                severity="success",
+            )
+            await db.flush()
+            await db.commit()
+
+            sync_state.sync_status = "idle"
+            sync_state.sync_message = f"Complete: {summary}"
+            await db.flush()
+            await db.commit()
 
     except Exception as e:
         logger.exception("AO3 bookmark sync failed")
@@ -214,6 +441,9 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
         sync_state.sync_status = "failed" if "cloudflare" not in str(e).lower() else "blocked"
         sync_state.sync_message = str(e)
         await db.flush()
+
+        await create_log(db, "error", "sync", f"AO3 sync failed: {e}", source_site="ao3",
+                         details=json.dumps({"error": str(e)}))
 
         await create_notification(
             db, type="sync_failed",
@@ -225,63 +455,281 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
     return result
 
 
-# Fetches bookmarks from AO3 using ao3-py (synchronous, run via asyncio.to_thread)
-def _fetch_ao3_bookmarks_sync(
-    auth_data: str, auth_type: str, delay_ms: int
+# Fetches all AO3 bookmarks, series works, and recs via FlareSolverr
+async def _fetch_ao3_bookmarks_via_flaresolverr(
+    flaresolverr_url: str, username: str, delay_ms: int,
+    status_callback=None, reauth_fn=None, cancel_check=None,
 ) -> list[dict]:
-    from ao3 import AO3Client
+    import html as html_mod
+    import re
+    import httpx
+    from backend.downloader.fanficfare_wrapper import FLARESOLVERR_SESSION_NAME
 
-    cookies = None
-    username = None
-    password = None
+    cooldown_seconds = 120
 
-    if auth_type == "credentials":
-        creds = json.loads(auth_data)
-        username = creds.get("username", "")
-        password = creds.get("password", "")
+    def _is_cancelled() -> bool:
+        return cancel_check() if cancel_check else False
 
-    elif auth_type == "cookies":
-        cookies = {}
+    async def _report(msg: str) -> None:
+        if status_callback:
+            await status_callback(msg)
 
-        for pair in auth_data.split(";"):
-            pair = pair.strip()
+    async def _countdown(seconds: int, reason: str) -> bool:
+        remaining = seconds
+        last_commit = remaining
+        while remaining > 0:
+            if _is_cancelled():
+                return True
+            
+            mins, secs = divmod(remaining, 60)
+            time_str = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
+            should_commit = (last_commit - remaining) >= 15 or remaining == seconds
 
-            if "=" in pair:
-                key, _, value = pair.partition("=")
-                cookies[key.strip()] = value.strip()
+            if should_commit:
+                await _report(f"{reason} — resuming in {time_str}")
+                last_commit = remaining
 
-    with AO3Client(timeout=60, cookies=cookies) as client:
-        if username and password:
-            client.login(username, password)
+            step = min(5, remaining)
+            await asyncio.sleep(step)
+            remaining -= step
+        return False
 
-        user = client.user(username or "me")
-        bookmarks = []
-        page = user.bookmarks_page
+    async def _reauth() -> None:
+        if reauth_fn:
+            logger.info("Re-authenticating FlareSolverr session...")
+            await _report("Re-authenticating with AO3...")
 
-        while page:
-            for bookmark in page:
-                work = bookmark.bookmarkable
+            try:
+                await reauth_fn()
 
-                if work is None:
-                    continue
+            except Exception:
+                logger.warning("Re-auth failed, continuing with existing session")
 
-                work_id = str(work.id)
-                bookmarks.append({
-                    "work_id": work_id,
-                    "url": f"https://archiveofourown.org/works/{work_id}",
-                    "bookmark_tags": [t.name for t in bookmark.tags] if hasattr(bookmark, "tags") and bookmark.tags else [],
-                    "private": getattr(bookmark, "private", False),
-                    "recommended": getattr(bookmark, "recommended", False),
-                })
+    async def _fetch_page_html(url: str, client: httpx.AsyncClient) -> str | None:
+        resp = await client.post(f"{flaresolverr_url}/v1", json={
+            "cmd": "request.get",
+            "url": url,
+            "maxTimeout": 60000,
+            "session": FLARESOLVERR_SESSION_NAME,
+        })
+        data = resp.json()
 
-            if page.page < page.page_count:
-                time.sleep(delay_ms / 1000)
-                page = user.copy(page=page.page + 1).bookmarks_page
-                
-            else:
+        if data.get("status") != "ok":
+            logger.error("FlareSolverr fetch failed for %s: %s", url, data.get("message"))
+            return None
+
+        return data["solution"]["response"]
+
+    def _get_total_pages(html: str) -> int | None:
+        m = re.search(r'<a[^>]*>(\d+)</a></li>\s*<li class="next"', html)
+
+        if m:
+            return int(m.group(1))
+        
+        return None
+
+    async def _fetch_bookmark_pages(
+        base_url: str, client: httpx.AsyncClient, label: str = "bookmarks",
+    ) -> tuple[set[str], list[tuple[str, str]]]:
+        work_ids: set[str] = set()
+        series_items: list[tuple[str, str]] = []
+        page = 1
+        known_total_pages: int | None = None
+
+        while True:
+            if _is_cancelled():
+                logger.info("Sync cancelled during %s fetch at page %d", label, page)
                 break
 
-        return bookmarks
+            sep = "&" if "?" in base_url else "?"
+            url = f"{base_url}{sep}page={page}&view_adult=true"
+
+            page_label = f"page {page}/{known_total_pages}" if known_total_pages else f"page {page}"
+            await _report(f"Fetching {label} — {page_label}...")
+
+            html = await _fetch_page_html(url, client)
+
+            if html is None:
+                break
+
+            if known_total_pages is None:
+                known_total_pages = _get_total_pages(html)
+
+                if known_total_pages:
+                    logger.info("Detected %d total %s pages", known_total_pages, label)
+
+            page_works = re.findall(
+                r'<h4[^>]*class="heading"[^>]*>\s*<a href="/works/(\d+)"', html,
+            )
+            page_series = re.findall(
+                r'<h4[^>]*class="heading"[^>]*>\s*<a href="/series/(\d+)">([^<]+)</a>',
+                html,
+            )
+
+            if not page_works and not page_series:
+                if known_total_pages and page < known_total_pages:
+                    logger.warning(
+                        "Page %d returned no results (expected %d pages) — "
+                        "Cloudflare likely blocking, cooling down",
+                        page, known_total_pages,
+                    )
+                    cancelled = await _countdown(
+                        cooldown_seconds,
+                        f"Cloudflare cooldown after {label} page {page - 1}",
+                    )
+
+                    if cancelled:
+                        break
+
+                    await _reauth()
+                    await asyncio.sleep(delay_ms / 1000 * 2)
+                    continue
+
+                break
+
+            work_ids.update(page_works)
+            series_items.extend(page_series)
+            logger.info(
+                "Page %d: %d works, %d series (%d works total)",
+                page, len(page_works), len(page_series), len(work_ids),
+            )
+
+            if not re.search(r'class="next"[^>]*>\s*<a\s', html):
+                break
+
+            page += 1
+            await asyncio.sleep(max(delay_ms / 1000, 12))
+
+        return work_ids, series_items
+
+    async def _fetch_series_work_ids(
+        series_id: str, client: httpx.AsyncClient,
+    ) -> list[str]:
+        url = f"https://archiveofourown.org/series/{series_id}"
+        html = await _fetch_page_html(url, client)
+
+        if html is None:
+            return []
+
+        return re.findall(r'<li id="work_(\d+)"', html)
+
+    async with httpx.AsyncClient(timeout=90) as client:
+        all_work_ids, all_series = await _fetch_bookmark_pages(
+            f"https://archiveofourown.org/users/{username}/bookmarks", client,
+        )
+        logger.info(
+            "Fetched %d direct works + %d series bookmarks",
+            len(all_work_ids), len(all_series),
+        )
+
+        if _is_cancelled():
+            return []
+
+        seen_series: dict[str, list[tuple[str, str]]] = {}
+        unique_series = {
+            sid: html_mod.unescape(name) for sid, name in all_series
+        }
+
+        for s_idx, (series_id, series_name) in enumerate(unique_series.items(), 1):
+            if _is_cancelled():
+                break
+
+            await _report(f"Fetching series {s_idx}/{len(unique_series)} — {series_name}")
+            await asyncio.sleep(max(delay_ms / 1000, 12))
+            series_works = await _fetch_series_work_ids(series_id, client)
+            logger.info(
+                "Series '%s' (%s): %d works",
+                series_name, series_id, len(series_works),
+            )
+            seen_series[series_id] = [
+                (wid, series_name) for wid in series_works
+            ]
+
+        if _is_cancelled():
+            return []
+
+        await _report("Fetching recommended bookmarks...")
+        await asyncio.sleep(max(delay_ms / 1000, 12))
+
+        rec_work_ids, rec_series = await _fetch_bookmark_pages(
+            f"https://archiveofourown.org/users/{username}/bookmarks?bookmark_search[rec]=1",
+            client, label="recommended",
+        )
+        rec_series_ids = {sid for sid, _ in rec_series}
+        logger.info(
+            "Fetched %d rec works + %d rec series",
+            len(rec_work_ids), len(rec_series_ids),
+        )
+
+    series_work_map: dict[str, dict] = {}
+    for series_id, works in seen_series.items():
+        series_name = unique_series[series_id]
+        is_rec = series_id in rec_series_ids
+
+        for position, (work_id, _) in enumerate(works, 1):
+            if work_id in series_work_map:
+                continue
+
+            series_work_map[work_id] = {
+                "series_id": series_id,
+                "series_name": series_name,
+                "series_url": f"https://archiveofourown.org/series/{series_id}",
+                "series_position": position,
+                "series_recommended": is_rec,
+            }
+
+    all_ids = all_work_ids | set(series_work_map.keys())
+
+    bookmarks = []
+    for work_id in all_ids:
+        entry: dict = {
+            "work_id": work_id,
+            "url": f"https://archiveofourown.org/works/{work_id}",
+            "bookmark_tags": [],
+            "private": False,
+            "recommended": work_id in rec_work_ids,
+        }
+
+        if work_id in series_work_map:
+            sm = series_work_map[work_id]
+            entry.update(sm)
+
+            if sm["series_recommended"]:
+                entry["recommended"] = True
+
+        bookmarks.append(entry)
+
+    logger.info(
+        "Processed %d total bookmarks (%d direct, %d from %d series, %d recs)",
+        len(bookmarks), len(all_work_ids),
+        len(series_work_map), len(unique_series),
+        sum(1 for b in bookmarks if b["recommended"]),
+    )
+    
+    return bookmarks
+
+
+# Links a fic to its series collection, creating the collection if needed
+async def _link_fic_to_series_collection(
+    db: AsyncSession, fic_id: int, bookmark: dict,
+) -> None:
+    from backend.services.collection_service import (
+        add_fic_to_collection,
+        get_or_create_source_collection,
+    )
+
+    col = await get_or_create_source_collection(
+        db,
+        source_site="ao3",
+        source_id=bookmark["series_id"],
+        name=bookmark["series_name"],
+        source_url=bookmark.get("series_url"),
+    )
+
+    await add_fic_to_collection(
+        db, col.id, fic_id,
+        position=bookmark.get("series_position"),
+    )
 
 
 # Gets or creates a BookmarkSyncState for a site

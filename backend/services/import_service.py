@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 import os
 import re
@@ -8,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.downloader.fanficfare_wrapper import download_fic
+from backend.services.system_log_service import create_log
 from backend.models.fic import Fic
 from backend.models.settings import Settings
 from backend.models.source import Source
@@ -79,6 +81,9 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
 
     site_key, source_id = identification
 
+    await create_log(db, "info", "import", f"Import started for {url}", source_site=site_key,
+                     details=json.dumps({"url": url, "source_id": source_id}))
+
     existing = await db.execute(
         select(Fic).where(Fic.source_site == site_key, Fic.source_id == source_id)
     )
@@ -103,7 +108,6 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
             auth_data = await get_source_auth_data(db, source.id)
 
         if source.rate_limit_config:
-            import json
             rl = json.loads(source.rate_limit_config)
             delay_ms = rl.get("delay_ms", 2000)
 
@@ -113,7 +117,10 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
     if not settings_row or not settings_row.storage_path:
         raise ValueError("Storage path not configured")
 
+    import time as _time
+
     with tempfile.TemporaryDirectory() as tmpdir:
+        _dl_start = _time.monotonic()
         result = await download_fic(
             url=url,
             output_dir=tmpdir,
@@ -122,8 +129,11 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
             auth_type=auth_type,
             delay_ms=delay_ms,
         )
+        _dl_seconds = round(_time.monotonic() - _dl_start, 1)
 
         if not result.success:
+            await create_log(db, "error", "import", f"Download failed for {url}: {result.error}", source_site=site_key,
+                             details=json.dumps({"url": url, "source_id": source_id, "error": result.error}))
             raise ValueError(f"Download failed: {result.error}")
 
         fic = await store_downloaded_fic(
@@ -135,6 +145,10 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
         source.auth_status = "valid"
         source.auth_last_checked = utcnow()
         await db.flush()
+
+    await create_log(db, "info", "import", f'Import complete: "{fic.title}"', source_site=site_key,
+                     details=json.dumps({"fic_id": fic.id, "title": fic.title, "chapters": fic.chapter_count,
+                                          "words": fic.word_count, "url": url, "download_seconds": _dl_seconds}))
 
     await create_notification(
         db,

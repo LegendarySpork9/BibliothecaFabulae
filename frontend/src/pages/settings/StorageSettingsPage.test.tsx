@@ -46,16 +46,16 @@ function renderPage() {
 }
 
 describe("StorageSettingsPage", () => {
-  it("renders Current Storage Path heading", () => {
+  it("renders Current Storage Path heading", async () => {
     renderPage();
 
-    expect(screen.getByText("Current Storage Path")).toBeInTheDocument();
+    expect(await screen.findByText("Current Storage Path")).toBeInTheDocument();
   });
 
-  it("shows Not configured when no settings", () => {
+  it("shows Not configured when no settings", async () => {
     renderPage();
 
-    expect(screen.getByText("Not configured")).toBeInTheDocument();
+    expect(await screen.findByText("Not configured")).toBeInTheDocument();
   });
 
   it("renders Change link", async () => {

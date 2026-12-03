@@ -2,6 +2,7 @@
 import json
 import logging
 import os
+import re
 import tempfile
 import zlib
 
@@ -36,15 +37,17 @@ from backend.models.chapter_version import ChapterVersion
 from backend.models.fic import Chapter, Fic
 from backend.models.settings import Settings
 from backend.models.source import Source
+from backend.models.tag import Tag
 from backend.services import fts_service
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
+from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
 
 # Checks a single fic for updates and applies them if found
-async def check_fic_updates(db: AsyncSession, fic_id: int) -> dict:
+async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = False, status_callback=None) -> dict:
     fic_result = await db.execute(select(Fic).where(Fic.id == fic_id))
     fic = fic_result.scalar_one_or_none()
 
@@ -94,27 +97,33 @@ async def check_fic_updates(db: AsyncSession, fic_id: int) -> dict:
             if "404" in (result.error or "") or "403" in (result.error or ""):
                 fic.is_source_available = False
                 await db.flush()
+                await create_log(db, "warning", "update_check", f'"{fic.title}" is no longer available', source_site=fic.source_site,
+                                details=json.dumps({"fic_id": fic.id, "title": fic.title, "source_url": fic.source_url}))
 
-                await create_notification(
-                    db, type="fic_unavailable",
-                    title="Fic Unavailable",
-                    message=f'"{fic.title}" is no longer available at the source.',
-                    severity="warning",
-                    related_fic_id=fic.id,
-                )
+                if not bulk_mode:
+                    await create_notification(
+                        db, type="fic_unavailable",
+                        title="Fic Unavailable",
+                        message=f'"{fic.title}" is no longer available at the source.',
+                        severity="warning",
+                        related_fic_id=fic.id,
+                    )
 
                 return {"fic_id": fic_id, "has_updates": False, "source_unavailable": True}
 
             is_rate_limited = "429" in (result.error or "") or "rate limit" in (result.error or "").lower()
 
-            await create_notification(
-                db, type="sync_failed",
-                title="Update Check Failed",
-                message=f'Could not check "{fic.title}" for updates: {result.error}',
-                severity="warning" if is_rate_limited else "error",
-                related_fic_id=fic.id,
-            )
+            if not bulk_mode:
+                await create_notification(
+                    db, type="sync_failed",
+                    title="Update Check Failed",
+                    message=f'Could not check "{fic.title}" for updates: {result.error}',
+                    severity="warning" if is_rate_limited else "error",
+                    related_fic_id=fic.id,
+                )
 
+            await create_log(db, "error", "update_check", f'Update check failed for "{fic.title}": {result.error}', source_site=fic.source_site,
+                            details=json.dumps({"fic_id": fic.id, "title": fic.title, "error": result.error}))
             return {"fic_id": fic_id, "has_updates": False, "error": result.error}
 
         if not result.has_updates:
@@ -123,13 +132,16 @@ async def check_fic_updates(db: AsyncSession, fic_id: int) -> dict:
 
             return {"fic_id": fic_id, "has_updates": False}
 
-        await _apply_update(db, fic, result, settings_row.storage_path)
+        if status_callback:
+            await status_callback("updating")
+
+        await _apply_update(db, fic, result, settings_row.storage_path, bulk_mode=bulk_mode)
 
     return {"fic_id": fic_id, "has_updates": True}
 
 
 # Applies a downloaded update to an existing fic
-async def _apply_update(db, fic, update_result, storage_path) -> None:
+async def _apply_update(db, fic, update_result, storage_path, bulk_mode=False) -> None:
     existing_chapters = await db.execute(
         select(Chapter).where(Chapter.fic_id == fic.id).order_by(Chapter.chapter_number)
     )
@@ -158,8 +170,8 @@ async def _apply_update(db, fic, update_result, storage_path) -> None:
     )
     chapter_paths = save_chapters_as_html(update_result.new_chapters, html_dir)
 
-    import re
     strip_tags = re.compile(r"<[^>]+>")
+    added_count = 0
 
     for i, ch_data in enumerate(update_result.new_chapters):
         ch_num = ch_data["chapter_number"]
@@ -185,40 +197,116 @@ async def _apply_update(db, fic, update_result, storage_path) -> None:
             )
             db.add(new_chapter)
             await db.flush()
+            added_count += 1
 
             plain_text = strip_tags.sub(" ", ch_data.get("html_content", ""))
             await fts_service.index_chapter(
                 db, fic.id, new_chapter.id, ch_data.get("title", ""), plain_text
             )
 
-    metadata = update_result.metadata
+    from backend.downloader.metadata_extractor import load_fff_json_metadata
+    from backend.downloader.rating_map import normalize_rating as _normalize_rating
+    from backend.services.fic_service import _parse_date, _create_associations
+
+    fff_metadata = load_fff_json_metadata(update_result.epub_path)
+    metadata = fff_metadata if fff_metadata else update_result.metadata
+
     fic.chapter_count = len(update_result.new_chapters)
-    fic.word_count = int(metadata.get("numWords", 0)) or fic.word_count
+    fic.word_count = int(metadata.get("numWords", str(metadata.get("numWords", "0"))).replace(",", "")) or fic.word_count
     fic.is_complete = metadata.get("status", "").lower() in ("complete", "completed")
     fic.date_last_synced = utcnow()
     fic.is_source_available = True
 
+    if metadata.get("title"):
+        fic.title = metadata["title"]
+
+    if metadata.get("description"):
+        fic.summary = metadata["description"]
+
+    if metadata.get("language"):
+        fic.language = metadata["language"]
+
+    if metadata.get("rating"):
+        fic.rating = _normalize_rating(metadata["rating"])
+
+    warnings_val = metadata.get("warnings")
+
+    if warnings_val:
+        fic.warnings = warnings_val if isinstance(warnings_val, str) else ", ".join(warnings_val)
+
+    categories_val = metadata.get("ao3categories")
+
+    if categories_val:
+        fic.categories = categories_val if isinstance(categories_val, str) else ", ".join(categories_val)
+
+    if metadata.get("dateUpdated"):
+        new_date_updated = _parse_date(metadata["dateUpdated"])
+
+        if new_date_updated:
+            fic.date_updated = new_date_updated
+            fic.date_updated_raw = metadata["dateUpdated"]
+
+    if metadata.get("datePublished"):
+        new_date_published = _parse_date(metadata["datePublished"])
+
+        if new_date_published:
+            fic.date_published = new_date_published
+            fic.date_published_raw = metadata["datePublished"]
+
     if update_result.epub_path and os.path.exists(update_result.epub_path):
         import shutil
 
-        if fic.epub_path:
+        if fic.epub_path and os.path.normpath(update_result.epub_path) != os.path.normpath(fic.epub_path):
             os.makedirs(os.path.dirname(fic.epub_path), exist_ok=True)
             shutil.copy2(update_result.epub_path, fic.epub_path)
 
+    if fff_metadata:
+        from backend.models.author import fic_authors
+        from backend.models.fandom import fic_fandoms
+        from backend.models.relationship import fic_relationships
+        from backend.models.character import FicCharacter
+        from backend.models.tag import fic_tags
+
+        await db.execute(fic_authors.delete().where(fic_authors.c.fic_id == fic.id))
+        await db.execute(fic_fandoms.delete().where(fic_fandoms.c.fic_id == fic.id))
+        await db.execute(fic_relationships.delete().where(fic_relationships.c.fic_id == fic.id))
+
+        from sqlalchemy import delete as sa_delete
+
+        await db.execute(sa_delete(FicCharacter).where(FicCharacter.fic_id == fic.id))
+        await db.execute(
+            fic_tags.delete().where(
+                fic_tags.c.fic_id == fic.id,
+                fic_tags.c.tag_id.in_(
+                    select(Tag.id).where(Tag.tag_type == "source")
+                ),
+            )
+        )
+        await db.flush()
+
+        await _create_associations(db, fic, fff_metadata)
+
     await db.flush()
 
-    await create_notification(
-        db, type="fic_updated",
-        title="Fic Updated",
-        message=f'"{fic.title}" has been updated with new content.',
-        severity="info",
-        related_fic_id=fic.id,
-    )
+    await create_log(db, "info", "update_check", f'"{fic.title}" has new content', source_site=fic.source_site,
+                     details=json.dumps({"fic_id": fic.id, "title": fic.title, "new_chapters": added_count, "total_chapters": len(update_result.new_chapters)}))
+
+    if not bulk_mode:
+        await create_notification(
+            db, type="fic_updated",
+            title="Fic Updated",
+            message=f'"{fic.title}" has been updated with new content.',
+            severity="info",
+            related_fic_id=fic.id,
+        )
 
 
 # Checks all fics for updates
 async def check_all_fic_updates(
-    db: AsyncSession, source_site: str | None = None
+    db: AsyncSession, source_site: str | None = None,
+    skip_fic_ids: set[int] | None = None,
+    progress_callback=None,
+    suppress_notification: bool = False,
 ) -> dict:
     query = select(Fic).where(Fic.is_source_available == True)  # noqa: E712
 
@@ -228,28 +316,103 @@ async def check_all_fic_updates(
     result = await db.execute(query)
     fics = result.scalars().all()
 
+    fics_to_check = [f for f in fics if not (skip_fic_ids and f.id in skip_fic_ids)]
+    total_to_check = len(fics_to_check)
+
     total_checked = 0
     total_updated = 0
     total_unavailable = 0
+    total_failed = 0
+    total_skipped = len(fics) - total_to_check
+    updated_titles = []
+    unavailable_titles = []
+    failed_titles = []
 
-    for fic in fics:
+    for i, fic in enumerate(fics_to_check):
+        if progress_callback:
+            await progress_callback(i, total_to_check, fic.title, "checking")
+
         try:
-            update_result = await check_fic_updates(db, fic.id)
+            async def _fic_status(status):
+                if progress_callback:
+                    await progress_callback(i, total_to_check, fic.title, status)
+
+            update_result = await check_fic_updates(db, fic.id, bulk_mode=True, status_callback=_fic_status)
             total_checked += 1
 
             if update_result.get("has_updates"):
+                if progress_callback:
+                    await progress_callback(i, total_to_check, fic.title, "updated")
+
                 total_updated += 1
+                updated_titles.append(fic.title)
 
             if update_result.get("source_unavailable"):
                 total_unavailable += 1
+                unavailable_titles.append(fic.title)
+
+            if update_result.get("error"):
+                total_failed += 1
+                failed_titles.append(fic.title)
 
         except Exception:
             logger.exception("Error checking updates for fic %d", fic.id)
+            await db.rollback()
+            total_failed += 1
+            failed_titles.append(fic.title)
+
+    summary_parts = [f"Checked {total_checked} fics."]
+
+    if total_updated:
+        summary_parts.append(f"{total_updated} updated.")
+
+    if total_unavailable:
+        summary_parts.append(f"{total_unavailable} unavailable.")
+
+    if total_failed:
+        summary_parts.append(f"{total_failed} failed.")
+
+    detail_parts = [" ".join(summary_parts)]
+
+    if updated_titles:
+        detail_parts.append(f"Updated: {', '.join(updated_titles[:10])}")
+
+        if len(updated_titles) > 10:
+            detail_parts[-1] += f" and {len(updated_titles) - 10} more"
+
+    if unavailable_titles:
+        detail_parts.append(f"Unavailable: {', '.join(unavailable_titles[:10])}")
+
+        if len(unavailable_titles) > 10:
+            detail_parts[-1] += f" and {len(unavailable_titles) - 10} more"
+
+    if failed_titles:
+        detail_parts.append(f"Failed: {', '.join(failed_titles[:10])}")
+        
+        if len(failed_titles) > 10:
+            detail_parts[-1] += f" and {len(failed_titles) - 10} more"
+
+    severity = "error" if total_failed > 0 else "warning" if total_unavailable > 0 else "success"
+    notif_type = "sync_failed" if total_failed > total_checked // 2 else "sync_complete"
+
+    await create_log(db, severity, "update_check", " ".join(summary_parts),
+                     details=json.dumps({"checked": total_checked, "updated": updated_titles,
+                                         "unavailable": unavailable_titles, "failed": failed_titles}))
+
+    if not suppress_notification:
+        await create_notification(
+            db, type=notif_type,
+            title="Update Check Complete",
+            message=" ".join(summary_parts),
+            severity=severity,
+            detail="\n".join(detail_parts) if len(detail_parts) > 1 else None,
+        )
 
     return {
         "total_checked": total_checked,
         "total_updated": total_updated,
         "total_unavailable": total_unavailable,
+        "total_failed": total_failed,
     }
 
 

@@ -1,7 +1,9 @@
 # Load libraries
+import html as html_mod
 import json
 import logging
 import os
+import re
 import xml.etree.ElementTree as ET
 import zipfile
 
@@ -13,8 +15,6 @@ _OPF = "http://www.idpf.org/2007/opf"
 
 # Splits a comma-separated string into a list, unescaping HTML entities
 def _split_csv(value: str) -> list[str]:
-    import html as html_mod
-
     if not value:
         return []
 
@@ -31,8 +31,6 @@ def load_fff_json_metadata(epub_path: str) -> dict | None:
     try:
         with open(json_path, "r", encoding="utf-8") as f:
             raw = json.load(f)
-
-        import html as html_mod
 
         return {
             "title": html_mod.unescape(raw.get("title", "")),
@@ -57,6 +55,9 @@ def load_fff_json_metadata(epub_path: str) -> dict | None:
             "authorUrl": raw.get("authorUrl"),
             "authorId": raw.get("authorId"),
             "subjects": _split_csv(raw.get("genre", "")),
+            "series": html_mod.unescape(raw.get("series", "") or ""),
+            "seriesUrl": raw.get("seriesUrl", "") or "",
+            "seriesIndex": raw.get("seriesIndex", "") or "",
         }
 
     except Exception:
@@ -70,11 +71,13 @@ def _strip_html_tags(html: str) -> str:
     if not html:
         return ""
 
-    import re
+    text = re.sub(r"<br\s*/?>", "\n", html, flags=re.IGNORECASE)
+    text = re.sub(r"</p>\s*", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
 
-    text = re.sub(r"<[^>]+>", " ", html)
+    lines = [" ".join(line.split()).strip() for line in text.split("\n")]
 
-    return " ".join(text.split()).strip()
+    return "\n".join(line for line in lines if line).strip()
 
 
 # Extracts metadata from an EPUB's OPF content file
@@ -311,8 +314,6 @@ def _count_words(html: str) -> int:
 
     except Exception:
         pass
-
-    import re
 
     text = re.sub(r"<[^>]+>", " ", html)
 

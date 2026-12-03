@@ -1,18 +1,28 @@
 # Load libraries
+import json
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.dependencies import get_current_user
 from backend.core.database import get_db
 from backend.models.user import User
 from backend.services.fic_service import (
+    clear_reading_position,
     delete_fic,
     get_chapter_content,
+    get_epub_path,
     get_fic,
     get_fic_chapters,
     get_fics,
+    get_filter_options,
+    get_reading_position,
+    save_reading_position,
     search_fic_content,
+    toggle_favourite,
 )
 
 router = APIRouter(prefix="/api/fics", tags=["fics"])
@@ -85,84 +95,97 @@ async def import_fic(
         from backend.services.import_service import import_fic_from_url
         from backend.services.download_job_service import update_job_status
         from backend.services.notification_service import create_notification
-        from backend.downloader.fanficfare_wrapper import get_story_metadata
+        from backend.downloader.fanficfare_wrapper import get_story_metadata, _get_download_lock
         from backend.models.download_job import DownloadJob
         from sqlalchemy import select
         import logging
 
-        async with async_session() as session:
-            try:
-                await update_job_status(session, job_id, "downloading", "Fetching metadata...")
-                await session.commit()
+        async with _get_download_lock():
+            async with async_session() as session:
+                try:
+                    await update_job_status(session, job_id, "downloading", "Fetching metadata...")
+                    await session.commit()
 
-            except Exception:
-                await session.rollback()
+                except Exception:
+                    await session.rollback()
 
-        async with async_session() as session:
-            try:
-                meta = await get_story_metadata(url=body.url, site_key=site_key)
-                chapter_count = None
+            async with async_session() as session:
+                try:
+                    meta = await get_story_metadata(url=body.url, site_key=site_key)
+                    chapter_count = None
 
-                if isinstance(meta, dict) and "error" not in meta:
-                    raw = meta.get("numChapters") or meta.get("numchapters")
-                    if raw:
+                    if isinstance(meta, dict) and "error" not in meta:
+                        raw = meta.get("numChapters") or meta.get("numchapters")
+
+                        if raw:
+                            try:
+                                chapter_count = int(str(raw).replace(",", "").split("/")[0].strip())
+
+                            except (ValueError, TypeError):
+                                pass
+
+                    meta_title = None
+                    
+                    if isinstance(meta, dict) and "error" not in meta:
+                        meta_title = meta.get("title")
+
+                    if chapter_count or meta_title:
+                        job_row = (await session.execute(
+                            select(DownloadJob).where(DownloadJob.id == job_id)
+                        )).scalar_one_or_none()
+
+                        if job_row:
+                            if chapter_count:
+                                job_row.chapter_count = chapter_count
+
+                            if meta_title:
+                                job_row.fic_title = meta_title
+
+                    await update_job_status(session, job_id, "downloading", "Downloading from source...")
+                    await session.commit()
+
+                except Exception:
+                    await session.rollback()
+
+            async with async_session() as session:
+                try:
+                    result = await import_fic_from_url(session, body.url)
+
+                    if result.get("chapter_count"):
+                        job_row = (await session.execute(
+                            select(DownloadJob).where(DownloadJob.id == job_id)
+                        )).scalar_one_or_none()
+                        
+                        if job_row and not job_row.chapter_count:
+                            job_row.chapter_count = result["chapter_count"]
+
+                    await update_job_status(
+                        session, job_id, "complete", "Import complete",
+                        fic_title=result.get("title"), fic_id=result.get("fic_id"),
+                    )
+
+                    await session.commit()
+
+                except Exception as e:
+                    await session.rollback()
+                    logging.getLogger(__name__).exception("Background import failed for %s", body.url)
+
+                    async with async_session() as err_session:
                         try:
-                            chapter_count = int(str(raw).replace(",", "").split("/")[0].strip())
+                            await update_job_status(
+                                err_session, job_id, "failed", str(e),
+                            )
+                            await create_notification(
+                                err_session,
+                                type="sync_failed",
+                                title="Import Failed",
+                                message=f"Failed to import {body.url}: {e}",
+                                severity="error",
+                            )
+                            await err_session.commit()
 
-                        except (ValueError, TypeError):
-                            pass
-
-                if chapter_count:
-                    job_row = (await session.execute(
-                        select(DownloadJob).where(DownloadJob.id == job_id)
-                    )).scalar_one_or_none()
-                    if job_row:
-                        job_row.chapter_count = chapter_count
-
-                await update_job_status(session, job_id, "downloading", "Downloading from source...")
-                await session.commit()
-
-            except Exception:
-                await session.rollback()
-
-        async with async_session() as session:
-            try:
-                result = await import_fic_from_url(session, body.url)
-
-                if result.get("chapter_count"):
-                    job_row = (await session.execute(
-                        select(DownloadJob).where(DownloadJob.id == job_id)
-                    )).scalar_one_or_none()
-                    if job_row and not job_row.chapter_count:
-                        job_row.chapter_count = result["chapter_count"]
-
-                await update_job_status(
-                    session, job_id, "complete", "Import complete",
-                    fic_title=result.get("title"), fic_id=result.get("fic_id"),
-                )
-
-                await session.commit()
-
-            except Exception as e:
-                await session.rollback()
-                logging.getLogger(__name__).exception("Background import failed for %s", body.url)
-
-                async with async_session() as err_session:
-                    try:
-                        await update_job_status(
-                            err_session, job_id, "failed", str(e),
-                        )
-                        await create_notification(
-                            err_session,
-                            type="sync_failed",
-                            title="Import Failed",
-                            message=f"Failed to import {body.url}: {e}",
-                            severity="error",
-                        )
-                        await err_session.commit()
-
-                    except Exception:
-                        await err_session.rollback()
+                        except Exception:
+                            await err_session.rollback()
 
     background_tasks.add_task(_run_import)
 
@@ -228,12 +251,34 @@ async def list_fics(
     is_favourite: bool | None = Query(None),
     is_source_available: bool | None = Query(None),
     import_method: str | None = Query(None),
+    text_search: str | None = Query(None),
+    author_ids: str | None = Query(None),
+    fandom_ids: str | None = Query(None),
+    relationship_ids: str | None = Query(None),
+    character_ids: str | None = Query(None),
+    tag_ids: str | None = Query(None),
+    rating: str | None = Query(None),
+    warnings: str | None = Query(None),
+    categories: str | None = Query(None),
+    reading_status: str | None = Query(None),
+    collection_id: int | None = Query(None),
+    bookmark_rec: bool | None = Query(None),
     sort: str = Query("-date_archived"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    def _parse_ids(val: str | None) -> list[int] | None:
+        if not val:
+            return None
+
+        try:
+            return [int(x.strip()) for x in val.split(",") if x.strip()]
+
+        except ValueError:
+            return None
+
     return await get_fics(
         db,
         source_site=source_site,
@@ -241,9 +286,70 @@ async def list_fics(
         is_favourite=is_favourite,
         is_source_available=is_source_available,
         import_method=import_method,
+        text_search=text_search,
+        author_ids=_parse_ids(author_ids),
+        fandom_ids=_parse_ids(fandom_ids),
+        relationship_ids=_parse_ids(relationship_ids),
+        character_ids=_parse_ids(character_ids),
+        tag_ids=_parse_ids(tag_ids),
+        rating=rating,
+        warnings=warnings,
+        categories=categories,
+        reading_status=reading_status,
+        collection_id=collection_id,
+        bookmark_rec=bookmark_rec,
         sort=sort,
         limit=limit,
         offset=offset,
+    )
+
+
+# Get filter options for the filter panel
+@router.get("/filter-options")
+async def list_filter_options(
+    source_site: str | None = Query(None),
+    is_complete: bool | None = Query(None),
+    is_favourite: bool | None = Query(None),
+    is_source_available: bool | None = Query(None),
+    import_method: str | None = Query(None),
+    text_search: str | None = Query(None),
+    author_ids: str | None = Query(None),
+    fandom_ids: str | None = Query(None),
+    relationship_ids: str | None = Query(None),
+    character_ids: str | None = Query(None),
+    tag_ids: str | None = Query(None),
+    rating: str | None = Query(None),
+    reading_status: str | None = Query(None),
+    collection_id: int | None = Query(None),
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    def _parse_ids(val: str | None) -> list[int] | None:
+        if not val:
+            return None
+
+        try:
+            return [int(x.strip()) for x in val.split(",") if x.strip()]
+
+        except ValueError:
+            return None
+
+    return await get_filter_options(
+        db,
+        source_site=source_site,
+        is_complete=is_complete,
+        is_favourite=is_favourite,
+        is_source_available=is_source_available,
+        import_method=import_method,
+        text_search=text_search,
+        author_ids=_parse_ids(author_ids),
+        fandom_ids=_parse_ids(fandom_ids),
+        relationship_ids=_parse_ids(relationship_ids),
+        character_ids=_parse_ids(character_ids),
+        tag_ids=_parse_ids(tag_ids),
+        rating=rating,
+        reading_status=reading_status,
+        collection_id=collection_id,
     )
 
 
@@ -310,6 +416,13 @@ async def remove_fic(
     db: AsyncSession = Depends(get_db),
 ):
     try:
+        from backend.models.fic import Fic
+        from backend.services.system_log_service import create_log
+
+        fic_row = (await db.execute(select(Fic.title, Fic.source_site).where(Fic.id == fic_id))).one_or_none()
+        await create_log(db, "info", "import", f"Fic deleted: {fic_row[0] if fic_row else fic_id}",
+                         source_site=fic_row[1] if fic_row else None,
+                         details=json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None}))
         await delete_fic(db, fic_id)
 
     except ValueError as e:
@@ -317,6 +430,115 @@ async def remove_fic(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+
+
+class ReadingPositionRequest(BaseModel):
+    chapter_index: int
+    paragraph_index: int
+    char_offset: int
+
+
+# Save reading position for a fic
+@router.patch("/{fic_id}/reading-position")
+async def update_reading_position(
+    fic_id: int,
+    body: ReadingPositionRequest,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await save_reading_position(
+            db, fic_id, body.chapter_index, body.paragraph_index, body.char_offset
+        )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+# Get reading position for a fic
+@router.get("/{fic_id}/reading-position")
+async def get_fic_reading_position(
+    fic_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await get_reading_position(db, fic_id)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+# Clear reading position (mark as finished)
+@router.delete("/{fic_id}/reading-position")
+async def clear_fic_reading_position(
+    fic_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await clear_reading_position(db, fic_id)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+# Toggle a fic's favourite status
+@router.patch("/{fic_id}/favourite")
+async def toggle_fic_favourite(
+    fic_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await toggle_favourite(db, fic_id)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+
+# Download a fic's EPUB file
+@router.get("/{fic_id}/epub")
+async def download_epub(
+    fic_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        path = await get_epub_path(db, fic_id)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+    import os
+    import re
+    from backend.models.fic import Fic
+
+    fic_result = await db.execute(select(Fic.title).where(Fic.id == fic_id))
+    fic_title = fic_result.scalar()
+    safe_title = re.sub(r'[^\w\s\-]', '', fic_title or '').strip()[:100] if fic_title else ''
+    filename = f"{safe_title}.epub" if safe_title else os.path.basename(path)
+
+    return FileResponse(
+        path,
+        media_type="application/epub+zip",
+        filename=filename,
+    )
 
 
 # Full-text search across fic content

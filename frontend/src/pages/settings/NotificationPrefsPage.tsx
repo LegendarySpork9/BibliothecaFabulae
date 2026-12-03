@@ -4,6 +4,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 
+import { CardSkeleton } from "../../components/ui/LoadingSkeleton";
 import { getPreferences, updatePreference } from "../../api/notifications";
 import { getSettings } from "../../api/settings";
 import type { NotificationType } from "../../types";
@@ -22,15 +23,19 @@ const TYPE_INFO: Record<NotificationType, { label: string; description: string }
 export function NotificationPrefsPage() {
   const queryClient = useQueryClient();
 
-  const { data: prefs } = useQuery({
+  const prefsQuery = useQuery({
     queryKey: ["notification-preferences"],
     queryFn: getPreferences,
   });
 
-  const { data: settings } = useQuery({
+  const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: getSettings,
   });
+
+  const prefs = prefsQuery.data;
+  const settings = settingsQuery.data;
+  const isLoading = prefsQuery.isLoading || settingsQuery.isLoading;
 
   const smtpConfigured = settings?.smtp_password_configured ?? false;
 
@@ -45,6 +50,10 @@ export function NotificationPrefsPage() {
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["notification-preferences"] }),
   });
+
+  if (isLoading) {
+    return <CardSkeleton />;
+  }
 
   return (
     <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 overflow-hidden">

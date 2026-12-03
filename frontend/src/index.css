@@ -1,3 +1,85 @@
+@import url('https://fonts.cdnfonts.com/css/opendyslexic');
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+@layer base {
+  .dark {
+    color-scheme: dark;
+  }
+
+  .dark *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .dark *::-webkit-scrollbar-track {
+    background: rgb(31 41 55);
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background: rgb(75 85 99);
+    border-radius: 4px;
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background: rgb(107 114 128);
+  }
+}
+
+@layer base {
+  .font-dyslexic {
+    font-family: 'OpenDyslexic', sans-serif;
+    letter-spacing: 0.05em;
+    word-spacing: 0.15em;
+  }
+}
+
+@layer components {
+  .reader-content p {
+    margin-bottom: 1em;
+  }
+
+  .reader-content h1,
+  .reader-content h2,
+  .reader-content h3 {
+    font-weight: 700;
+    margin-top: 1.5em;
+    margin-bottom: 0.75em;
+  }
+
+  .reader-content h1 {
+    font-size: 1.5em;
+  }
+
+  .reader-content h2 {
+    font-size: 1.25em;
+  }
+
+  .reader-content h3 {
+    font-size: 1.1em;
+  }
+
+  .reader-content blockquote {
+    border-left: 3px solid rgb(107 114 128);
+    padding-left: 1em;
+    margin: 1em 0;
+    font-style: italic;
+  }
+
+  .reader-content hr {
+    border-color: rgb(75 85 99);
+    margin: 2em 0;
+  }
+
+  .reader-content em,
+  .reader-content i {
+    font-style: italic;
+  }
+
+  .reader-content strong,
+  .reader-content b {
+    font-weight: 700;
+  }
+}

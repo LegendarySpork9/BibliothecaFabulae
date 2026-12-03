@@ -6,6 +6,7 @@ import {
 import { Cloud, Shield, Trash2 } from "lucide-react";
 import { useState } from "react";
 
+import { CardSkeleton } from "../../components/ui/LoadingSkeleton";
 import { getSessions, revokeSession } from "../../api/auth";
 import client from "../../api/client";
 import {
@@ -21,9 +22,14 @@ export function AccountSettingsPage() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: account } = useQuery({ queryKey: ["account"], queryFn: getAccount });
-  const { data: settings } = useQuery({ queryKey: ["settings"], queryFn: getSettings });
-  const { data: sessions } = useQuery({ queryKey: ["sessions"], queryFn: getSessions });
+  const accountQuery = useQuery({ queryKey: ["account"], queryFn: getAccount });
+  const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: getSettings });
+  const sessionsQuery = useQuery({ queryKey: ["sessions"], queryFn: getSessions });
+
+  const account = accountQuery.data;
+  const settings = settingsQuery.data;
+  const sessions = sessionsQuery.data;
+  const isLoading = accountQuery.isLoading || settingsQuery.isLoading || sessionsQuery.isLoading;
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -74,6 +80,10 @@ export function AccountSettingsPage() {
       showToast("Session revoked", "success");
     },
   });
+
+  if (isLoading) {
+    return <CardSkeleton />;
+  }
 
   return (
     <div className="space-y-6">

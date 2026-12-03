@@ -1,0 +1,451 @@
+# Load libraries
+import json
+import time
+
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.models.collection import Collection, fic_collections
+from backend.models.fic import Fic
+
+_series_scrape_cache: dict[int, float] = {}
+SERIES_SCRAPE_TTL = 3600
+
+
+# Returns all collections, optionally filtered by type
+async def list_collections(
+    db: AsyncSession,
+    collection_type: str | None = None,
+) -> list[dict]:
+    query = select(Collection).order_by(Collection.sort_order, Collection.name)
+
+    if collection_type:
+        query = query.where(Collection.collection_type == collection_type)
+
+    result = await db.execute(query)
+    collections = result.scalars().all()
+
+    items = []
+
+    for col in collections:
+        count_result = await db.execute(
+            select(func.count()).select_from(fic_collections).where(
+                fic_collections.c.collection_id == col.id
+            )
+        )
+        fic_count = count_result.scalar()
+
+        items.append({
+            "id": col.id,
+            "name": col.name,
+            "description": col.description,
+            "sort_order": col.sort_order,
+            "collection_type": col.collection_type,
+            "source_site": col.source_site,
+            "source_id": col.source_id,
+            "source_url": col.source_url,
+            "metadata": json.loads(col.metadata_json) if col.metadata_json else None,
+            "fic_count": fic_count,
+            "cover_image_url": f"/api/collections/{col.id}/cover" if col.cover_image_path else None,
+            "is_favourite": col.is_favourite,
+            "created_at": col.created_at.isoformat() if col.created_at else None,
+        })
+
+    return items
+
+
+# Returns a single collection with its fic count
+async def get_collection(db: AsyncSession, collection_id: int) -> dict:
+    result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+    col = result.scalar_one_or_none()
+
+    if col is None:
+        raise ValueError("Collection not found")
+
+    stats_result = await db.execute(
+        select(
+            func.count(fic_collections.c.fic_id),
+            func.sum(Fic.word_count),
+            func.max(fic_collections.c.added_at),
+        )
+        .join(Fic, Fic.id == fic_collections.c.fic_id)
+        .where(fic_collections.c.collection_id == col.id)
+    )
+    stats_row = stats_result.one()
+    fic_count = stats_row[0] or 0
+    total_words = stats_row[1] or 0
+    last_added = stats_row[2]
+
+    metadata = json.loads(col.metadata_json) if col.metadata_json else None
+
+    if col.collection_type == "user":
+        metadata = metadata or {}
+        metadata["word_count"] = total_words
+        metadata["work_count"] = fic_count
+
+        if col.created_at:
+            metadata["date_begun"] = col.created_at.isoformat()[:10]
+
+        if last_added:
+            la = last_added if isinstance(last_added, str) else last_added.isoformat()
+            metadata["date_updated"] = la[:10]
+
+    return {
+        "id": col.id,
+        "name": col.name,
+        "description": col.description,
+        "sort_order": col.sort_order,
+        "collection_type": col.collection_type,
+        "source_site": col.source_site,
+        "source_id": col.source_id,
+        "source_url": col.source_url,
+        "metadata": metadata if metadata else None,
+        "fic_count": fic_count,
+        "is_favourite": col.is_favourite,
+        "created_at": col.created_at.isoformat() if col.created_at else None,
+    }
+
+
+# Creates a new user collection
+async def create_collection(
+    db: AsyncSession,
+    name: str,
+    description: str | None = None,
+) -> dict:
+    col = Collection(name=name, description=description, collection_type="user")
+    db.add(col)
+    await db.flush()
+
+    return {
+        "id": col.id,
+        "name": col.name,
+        "description": col.description,
+        "sort_order": col.sort_order,
+        "collection_type": col.collection_type,
+        "source_site": None,
+        "source_id": None,
+        "source_url": None,
+        "metadata": None,
+        "fic_count": 0,
+        "is_favourite": col.is_favourite,
+        "created_at": col.created_at.isoformat() if col.created_at else None,
+    }
+
+
+# Updates a collection's name and/or description
+async def update_collection(
+    db: AsyncSession,
+    collection_id: int,
+    name: str | None = None,
+    description: str | None = None,
+) -> dict:
+    result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+    col = result.scalar_one_or_none()
+
+    if col is None:
+        raise ValueError("Collection not found")
+
+    if name is not None:
+        col.name = name
+
+    if description is not None:
+        col.description = description
+
+    await db.flush()
+
+    return await get_collection(db, collection_id)
+
+
+# Deletes a collection
+async def delete_collection(db: AsyncSession, collection_id: int) -> dict:
+    result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+    col = result.scalar_one_or_none()
+
+    if col is None:
+        raise ValueError("Collection not found")
+
+    await db.delete(col)
+    await db.flush()
+
+    return {"success": True}
+
+
+# Finds or creates a source-imported collection
+async def get_or_create_source_collection(
+    db: AsyncSession,
+    source_site: str,
+    source_id: str,
+    name: str,
+    description: str | None = None,
+    source_url: str | None = None,
+) -> Collection:
+    result = await db.execute(
+        select(Collection).where(
+            Collection.source_site == source_site,
+            Collection.source_id == source_id,
+        )
+    )
+    col = result.scalar_one_or_none()
+
+    if col is not None:
+        if name and col.name != name:
+            col.name = name
+
+        if description and col.description != description:
+            col.description = description
+
+        if source_url and col.source_url != source_url:
+            col.source_url = source_url
+
+        await db.flush()
+
+    else:
+        col = Collection(
+            name=name,
+            description=description,
+            collection_type="source",
+            source_site=source_site,
+            source_id=source_id,
+            source_url=source_url,
+        )
+        db.add(col)
+        await db.flush()
+
+    effective_url = source_url or col.source_url
+    last_scraped = _series_scrape_cache.get(col.id, 0)
+    should_scrape = effective_url and (time.time() - last_scraped > SERIES_SCRAPE_TTL)
+
+    if should_scrape and effective_url:
+        import asyncio
+
+        _series_scrape_cache[col.id] = time.time()
+        asyncio.ensure_future(_scrape_series_metadata_background(col.id, col.source_site or source_site, effective_url))
+
+    return col
+
+
+async def _scrape_series_metadata_background(collection_id: int, source_site: str, source_url: str) -> None:
+    import asyncio
+    import logging
+
+    await asyncio.sleep(60)
+
+    try:
+        from backend.core.database import async_session
+        from backend.downloader.series_metadata_scraper import fetch_series_metadata
+
+        metadata = await fetch_series_metadata(source_site, source_url)
+
+        if metadata:
+            for attempt in range(3):
+                try:
+                    async with async_session() as db:
+                        result = await db.execute(
+                            select(Collection).where(Collection.id == collection_id)
+                        )
+                        col = result.scalar_one_or_none()
+
+                        if col:
+                            if metadata.get("description") and not col.description:
+                                col.description = metadata.pop("description")
+
+                            cover_url = metadata.pop("cover_image_url", None)
+
+                            if cover_url and not col.cover_image_path:
+                                try:
+                                    import os
+                                    import httpx
+                                    from backend.models.settings import Settings
+
+                                    settings_result = await db.execute(select(Settings).where(Settings.id == 1))
+                                    settings_row = settings_result.scalar_one_or_none()
+
+                                    if settings_row and settings_row.storage_path:
+                                        covers_dir = os.path.join(settings_row.storage_path, "collection_covers")
+                                        os.makedirs(covers_dir, exist_ok=True)
+
+                                        async with httpx.AsyncClient(timeout=30) as client:
+                                            img_resp = await client.get(cover_url)
+
+                                            if img_resp.status_code == 200:
+                                                ext = ".jpg"
+                                                ct = img_resp.headers.get("content-type", "")
+
+                                                if "png" in ct:
+                                                    ext = ".png"
+
+                                                elif "webp" in ct:
+                                                    ext = ".webp"
+
+                                                filepath = os.path.join(covers_dir, f"{collection_id}{ext}")
+
+                                                with open(filepath, "wb") as f:
+                                                    f.write(img_resp.content)
+
+                                                col.cover_image_path = filepath
+
+                                except Exception:
+                                    pass
+
+                            if metadata:
+                                col.metadata_json = json.dumps(metadata)
+
+                            await db.commit()
+                    break
+
+                except Exception:
+                    if attempt < 2:
+                        await asyncio.sleep(5 * (attempt + 1))
+
+                    else:
+                        raise
+
+    except Exception:
+        logging.getLogger(__name__).exception("Background series metadata scrape failed")
+
+
+# Adds a fic to a collection with optional position
+async def add_fic_to_collection(
+    db: AsyncSession,
+    collection_id: int,
+    fic_id: int,
+    position: int | None = None,
+) -> dict:
+    col_result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+
+    if col_result.scalar_one_or_none() is None:
+        raise ValueError("Collection not found")
+
+    fic_result = await db.execute(select(Fic).where(Fic.id == fic_id))
+
+    if fic_result.scalar_one_or_none() is None:
+        raise ValueError("Fic not found")
+
+    existing = await db.execute(
+        select(fic_collections).where(
+            fic_collections.c.fic_id == fic_id,
+            fic_collections.c.collection_id == collection_id,
+        )
+    )
+
+    if existing.first() is not None:
+        return {"success": True}
+
+    if position is None:
+        max_result = await db.execute(
+            select(func.max(fic_collections.c.position)).where(
+                fic_collections.c.collection_id == collection_id
+            )
+        )
+        max_pos = max_result.scalar()
+        position = (max_pos or 0) + 1
+
+    await db.execute(
+        fic_collections.insert().values(
+            fic_id=fic_id,
+            collection_id=collection_id,
+            position=position,
+        )
+    )
+    await db.flush()
+
+    return {"success": True, "position": position}
+
+
+# Removes a fic from a collection
+async def remove_fic_from_collection(
+    db: AsyncSession,
+    collection_id: int,
+    fic_id: int,
+) -> dict:
+    await db.execute(
+        fic_collections.delete().where(
+            fic_collections.c.fic_id == fic_id,
+            fic_collections.c.collection_id == collection_id,
+        )
+    )
+    await db.flush()
+
+    return {"success": True}
+
+
+# Returns paginated fics in a collection
+async def get_collection_fics(
+    db: AsyncSession,
+    collection_id: int,
+    sort: str = "position",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict:
+    from backend.models.author import Author, fic_authors
+
+    col_result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+
+    if col_result.scalar_one_or_none() is None:
+        raise ValueError("Collection not found")
+
+    base_filter = fic_collections.c.collection_id == collection_id
+
+    count_result = await db.execute(
+        select(func.count()).select_from(fic_collections).where(base_filter)
+    )
+    total = count_result.scalar()
+
+    query = (
+        select(Fic, fic_collections.c.position)
+        .join(fic_collections, fic_collections.c.fic_id == Fic.id)
+        .where(base_filter)
+    )
+
+    if sort == "position":
+        query = query.order_by(fic_collections.c.position.asc(), Fic.title.asc())
+
+    elif sort == "-date_archived":
+        query = query.order_by(Fic.date_archived.desc())
+
+    elif sort == "title":
+        query = query.order_by(Fic.title.asc())
+        
+    else:
+        query = query.order_by(fic_collections.c.position.asc(), Fic.title.asc())
+
+    query = query.offset(offset).limit(limit)
+    result = await db.execute(query)
+    rows = result.all()
+
+    items = []
+
+    for fic, position in rows:
+        author_result = await db.execute(
+            select(Author).join(fic_authors).where(fic_authors.c.fic_id == fic.id)
+        )
+        authors = author_result.scalars().all()
+
+        items.append({
+            "id": fic.id,
+            "source_site": fic.source_site,
+            "source_id": fic.source_id,
+            "title": fic.title,
+            "rating": fic.rating,
+            "word_count": fic.word_count,
+            "chapter_count": fic.chapter_count,
+            "is_complete": fic.is_complete,
+            "is_favourite": fic.is_favourite,
+            "is_source_available": fic.is_source_available,
+            "import_method": fic.import_method,
+            "date_archived": fic.date_archived.isoformat() if fic.date_archived else None,
+            "authors": [{"id": a.id, "name": a.name} for a in authors],
+            "position": position,
+        })
+
+    return {"items": items, "total": total}
