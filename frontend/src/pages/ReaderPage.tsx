@@ -3,13 +3,15 @@ import {
   ChevronLeft,
   ChevronRight,
   Settings,
+  Volume2,
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 
-import { clearReadingPosition, getChapterContent, getFic, getReadingPosition } from "../api/fics";
+import { clearReadingPosition, getChapterContent, getFic, getReadingPosition, saveReadingPosition } from "../api/fics";
+import { TTSControls } from "../components/reader/TTSControls";
 import { useReadingPosition } from "../hooks/useReadingPosition";
 import {
   FONT_FAMILY_CLASSES,
@@ -19,6 +21,7 @@ import {
   WIDTH_CLASSES,
   useReaderSettings,
 } from "../hooks/useReaderSettings";
+import { useTTS } from "../hooks/useTTS";
 
 export function ReaderPage() {
   const { ficId } = useParams<{ ficId: string }>();
@@ -96,6 +99,34 @@ export function ReaderPage() {
     onFinished: handleFinished,
   });
 
+  const [ttsActive, setTtsActive] = useState(false);
+
+  const tts = useTTS({
+    contentRef,
+    contentLoaded: !!chapterContent && !loadingContent,
+    chapterIndex: currentChapterIdx ?? 0,
+    totalChapters: fic?.chapters.length ?? 0,
+    voiceURI: settings.ttsVoiceURI,
+    rate: settings.ttsRate,
+    onChapterAdvance: () => {
+      setCurrentChapterIdx((prev) => {
+        const next = (prev ?? 0) + 1;
+        if (next < (fic?.chapters.length ?? 0)) {
+          window.scrollTo(0, 0);
+          return next;
+        }
+        return prev;
+      });
+    },
+    onParagraphChange: (idx: number) => {
+      saveReadingPosition(Number(ficId), {
+        chapter_index: currentChapterIdx ?? 0,
+        paragraph_index: idx,
+        char_offset: 0,
+      }).catch(() => {});
+    },
+  });
+
   useEffect(() => {
     if (!chapterContent || !contentRef.current) return;
 
@@ -132,15 +163,34 @@ export function ReaderPage() {
 
   const goToChapter = useCallback(
     (idx: number) => {
+      if (tts.isPlaying || tts.isPaused) tts.stop();
       setCurrentChapterIdx(idx);
       window.scrollTo(0, 0);
     },
-    []
+    [tts]
   );
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (!fic || currentChapterIdx === null) return;
+
+      if (ttsActive && e.key === " " && !e.shiftKey) {
+        e.preventDefault();
+        if (tts.isPlaying) tts.pause();
+        else if (tts.isPaused) tts.resume();
+        else tts.play();
+        return;
+      }
+
+      if (ttsActive && e.shiftKey && e.key === "ArrowLeft") {
+        tts.skipBackward();
+        return;
+      }
+
+      if (ttsActive && e.shiftKey && e.key === "ArrowRight") {
+        tts.skipForward();
+        return;
+      }
 
       if (e.key === "ArrowLeft" && currentChapterIdx > 0) {
         goToChapter(currentChapterIdx - 1);
@@ -157,7 +207,26 @@ export function ReaderPage() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [fic, currentChapterIdx, ficId, navigate, goToChapter]);
+  }, [fic, currentChapterIdx, ficId, navigate, goToChapter, ttsActive, tts]);
+
+  useEffect(() => {
+    if (!contentRef.current) return;
+    const paragraphs = contentRef.current.querySelectorAll("p");
+
+    paragraphs.forEach((p) => p.classList.remove("tts-speaking"));
+
+    if ((tts.isPlaying || tts.isPaused) && paragraphs[tts.currentParagraph]) {
+      paragraphs[tts.currentParagraph].classList.add("tts-speaking");
+      paragraphs[tts.currentParagraph].scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+
+    return () => {
+      paragraphs.forEach((p) => p.classList.remove("tts-speaking"));
+    };
+  }, [tts.currentParagraph, tts.isPlaying, tts.isPaused]);
 
   if (!fic || currentChapterIdx === null) {
     return (
@@ -217,12 +286,35 @@ export function ReaderPage() {
             <span className="text-sm font-medium truncate mx-4 max-w-[50%]">
               {fic.title}
             </span>
-            <button
-              onClick={() => setShowSettings(!showSettings)}
-              className="p-1.5 rounded text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-            >
-              <Settings className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              {tts.isSupported && (
+                <button
+                  onClick={() => {
+                    if (ttsActive) {
+                      tts.stop();
+                      setTtsActive(false);
+                    } else {
+                      setTtsActive(true);
+                      tts.play();
+                    }
+                  }}
+                  className={`p-1.5 rounded transition-colors ${
+                    ttsActive
+                      ? "text-indigo-500 hover:text-indigo-400"
+                      : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                  }`}
+                  title="Text-to-Speech"
+                >
+                  <Volume2 className="h-4 w-4" />
+                </button>
+              )}
+              <button
+                onClick={() => setShowSettings(!showSettings)}
+                className="p-1.5 rounded text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+              >
+                <Settings className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -351,6 +443,20 @@ export function ReaderPage() {
 
         <div className="pb-12" />
       </div>
+
+      {tts.isSupported && ttsActive && (
+        <TTSControls
+          tts={tts}
+          voiceURI={settings.ttsVoiceURI}
+          rate={settings.ttsRate}
+          onVoiceChange={(uri) => updateSetting("ttsVoiceURI", uri)}
+          onRateChange={(r) => updateSetting("ttsRate", r)}
+          onClose={() => {
+            tts.stop();
+            setTtsActive(false);
+          }}
+        />
+      )}
     </div>
   );
 }
