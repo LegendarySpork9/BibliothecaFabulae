@@ -6,6 +6,8 @@ export interface ReaderSettings {
   lineSpacing: "compact" | "normal" | "relaxed";
   theme: "light" | "dark" | "sepia" | "dyslexia";
   width: "narrow" | "medium" | "wide";
+  ttsVoiceURI: string | null;
+  ttsRate: number;
 }
 
 const STORAGE_KEY = "reader-settings";
@@ -16,6 +18,8 @@ const DEFAULTS: ReaderSettings = {
   lineSpacing: "normal",
   theme: "dark",
   width: "medium",
+  ttsVoiceURI: null,
+  ttsRate: 1.0,
 };
 
 function loadSettings(): ReaderSettings {
