@@ -5,7 +5,11 @@ import zipfile
 
 import pytest
 
-from backend.downloader.metadata_extractor import extract_chapters, extract_metadata
+from backend.downloader.metadata_extractor import (
+    _extract_chapter_notes,
+    extract_chapters,
+    extract_metadata,
+)
 
 CONTAINER_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">
@@ -129,3 +133,125 @@ def test_extract_chapters_invalid_file():
 
         chapters = extract_chapters(bad_path)
         assert chapters == []
+
+
+def test_extract_chapter_notes_head_and_foot():
+    html = """
+    <div class="fff_chapter_notes fff_head_notes">
+        <b>Author's Note:</b>
+        <blockquote class="userstuff"><p>Hello readers!</p></blockquote>
+    </div>
+    <div class="userstuff module"><p>Chapter content.</p></div>
+    <div class="fff_chapter_notes fff_foot_notes">
+        <b>Notes for the Chapter:</b>
+        <blockquote class="userstuff"><p>Thanks for reading.</p></blockquote>
+    </div>
+    """
+    notes = _extract_chapter_notes(html)
+
+    assert notes["author_note"] is not None
+    assert "Hello readers!" in notes["author_note"]
+    assert notes["author_note_end"] is not None
+    assert "Thanks for reading." in notes["author_note_end"]
+    assert notes["chapter_summary"] is None
+
+
+def test_extract_chapter_notes_summary_and_notes():
+    html = """
+    <div class="fff_chapter_notes fff_head_notes">
+        <b>Summary for the Chapter:</b>
+        <blockquote class="userstuff"><p>A trip to the mountains.</p></blockquote>
+        <b>Notes for the Chapter:</b>
+        <blockquote class="userstuff"><p>Enjoy this one!</p></blockquote>
+    </div>
+    <div class="userstuff module"><p>Content.</p></div>
+    """
+    notes = _extract_chapter_notes(html)
+
+    assert notes["chapter_summary"] is not None
+    assert "A trip to the mountains." in notes["chapter_summary"]
+    assert notes["author_note"] is not None
+    assert "Enjoy this one!" in notes["author_note"]
+    assert notes["author_note_end"] is None
+
+
+def test_extract_chapter_notes_none_when_absent():
+    html = """
+    <div class="userstuff module"><p>Just chapter content, no notes.</p></div>
+    """
+    notes = _extract_chapter_notes(html)
+
+    assert notes["chapter_summary"] is None
+    assert notes["author_note"] is None
+    assert notes["author_note_end"] is None
+
+
+def test_extract_chapter_notes_summary_only():
+    html = """
+    <div class="fff_chapter_notes fff_head_notes">
+        <b>Summary for the Chapter:</b>
+        <blockquote class="userstuff"><p>Brief summary.</p></blockquote>
+    </div>
+    """
+    notes = _extract_chapter_notes(html)
+
+    assert notes["chapter_summary"] is not None
+    assert "Brief summary." in notes["chapter_summary"]
+    assert notes["author_note"] is None
+    assert notes["author_note_end"] is None
+
+
+CHAPTER_WITH_NOTES_HTML = """<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head><title>Chapter 1</title></head>
+<body class="fff_chapter">
+<h3 class="fff_chapter_title">Chapter 1</h3>
+<div class="story">
+<div class="fff_chapter_notes fff_head_notes">
+    <b>Author's Note:</b>
+    <blockquote class="userstuff"><p>Welcome to the story.</p></blockquote>
+</div>
+<div class="userstuff module">
+    <p>Once upon a time there was a great adventure.</p>
+</div>
+<div class="fff_chapter_notes fff_foot_notes">
+    <b>Notes for the Chapter:</b>
+    <blockquote class="userstuff"><p>More next week!</p></blockquote>
+</div>
+</div>
+</body>
+</html>"""
+
+CONTENT_OPF_WITH_NOTES = """<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>Notes Test</dc:title>
+    <dc:creator>Test Author</dc:creator>
+  </metadata>
+  <manifest>
+    <item id="ch1" href="chapter1.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine>
+    <itemref idref="ch1"/>
+  </spine>
+</package>"""
+
+
+def test_extract_chapters_includes_notes():
+    with tempfile.TemporaryDirectory() as tmpdir:
+        epub_path = os.path.join(tmpdir, "notes.epub")
+
+        with zipfile.ZipFile(epub_path, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("META-INF/container.xml", CONTAINER_XML)
+            zf.writestr("content.opf", CONTENT_OPF_WITH_NOTES)
+            zf.writestr("chapter1.xhtml", CHAPTER_WITH_NOTES_HTML)
+
+        chapters = extract_chapters(epub_path)
+
+        assert len(chapters) == 1
+        ch = chapters[0]
+        assert ch["author_note"] is not None
+        assert "Welcome to the story." in ch["author_note"]
+        assert ch["author_note_end"] is not None
+        assert "More next week!" in ch["author_note_end"]
+        assert ch["chapter_summary"] is None

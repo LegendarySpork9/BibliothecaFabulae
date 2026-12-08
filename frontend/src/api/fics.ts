@@ -201,6 +201,40 @@ export async function downloadEpub(ficId: number, title?: string): Promise<void>
   URL.revokeObjectURL(url);
 }
 
+export interface PdfExportOptions {
+  page_size: string;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  margin_inner_mm: number;
+  margin_outer_mm: number;
+  font_family: string;
+  font_size_pt: number;
+}
+
+export async function downloadPdf(
+  ficId: number,
+  options: PdfExportOptions,
+  title?: string,
+): Promise<void> {
+  const response = await client.post(`/fics/${ficId}/pdf`, options, {
+    responseType: "blob",
+    timeout: 120000,
+  });
+
+  const blob = response.data;
+  const safeName = title
+    ? title.replace(/[^\w\s\-]/g, "").trim().substring(0, 100)
+    : `fic-${ficId}`;
+  const filename = `${safeName}.pdf`;
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function searchFicContent(params: {
   q: string;
   limit?: number;

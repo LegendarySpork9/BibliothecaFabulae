@@ -1,11 +1,13 @@
 # Load libraries
 import json
+import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from typing import Literal
 
 from backend.api.dependencies import get_current_user
 from backend.core.database import get_db
@@ -538,6 +540,57 @@ async def download_epub(
         path,
         media_type="application/epub+zip",
         filename=filename,
+    )
+
+
+class PdfExportRequest(BaseModel):
+    page_size: Literal["a5", "6x9", "a4", "letter"] = "a5"
+    margin_top_mm: float = Field(default=20, ge=5, le=50)
+    margin_bottom_mm: float = Field(default=20, ge=5, le=50)
+    margin_inner_mm: float = Field(default=25, ge=5, le=50)
+    margin_outer_mm: float = Field(default=15, ge=5, le=50)
+    font_family: Literal["serif", "sans-serif"] = "serif"
+    font_size_pt: float = Field(default=11, ge=8, le=16)
+
+
+@router.post("/{fic_id}/pdf")
+async def generate_pdf(
+    fic_id: int,
+    body: PdfExportRequest,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.pdf_service import (
+        generate_pdf as gen_pdf,
+        BookFormatOptions,
+    )
+
+    options = BookFormatOptions(
+        page_size=body.page_size,
+        margin_top_mm=body.margin_top_mm,
+        margin_bottom_mm=body.margin_bottom_mm,
+        margin_inner_mm=body.margin_inner_mm,
+        margin_outer_mm=body.margin_outer_mm,
+        font_family=body.font_family,
+        font_size_pt=body.font_size_pt,
+    )
+
+    try:
+        temp_path, filename = await gen_pdf(db, fic_id, options)
+        
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(e),
+        )
+
+    from starlette.background import BackgroundTask
+
+    return FileResponse(
+        temp_path,
+        media_type="application/pdf",
+        filename=filename,
+        background=BackgroundTask(os.unlink, temp_path),
     )
 
 

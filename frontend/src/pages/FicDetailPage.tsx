@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FolderPlus,
   Heart,
+  Printer,
   RefreshCw,
   Tags,
   Trash2,
@@ -18,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { AddToCollectionModal } from "../components/collections/AddToCollectionModal";
 import { DetailSkeleton } from "../components/ui/LoadingSkeleton";
+import { PrintExportModal } from "../components/fics/PrintExportModal";
 import { TagManageModal } from "../components/fics/TagManageModal";
 
 import { ToastContext } from "../contexts/ToastContext";
@@ -152,6 +154,7 @@ export function FicDetailPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showTagModal, setShowTagModal] = useState(false);
   const [showCollectionModal, setShowCollectionModal] = useState(false);
+  const [showPrintModal, setShowPrintModal] = useState(false);
   const [checkStarted, setCheckStarted] = useState(false);
   const [serverConfirmedRunning, setServerConfirmedRunning] = useState(false);
 
@@ -298,6 +301,13 @@ export function FicDetailPage() {
                 <Download className="h-5 w-5" />
               </button>
             )}
+            <button
+              onClick={() => setShowPrintModal(true)}
+              className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
+              title="Export as PDF"
+            >
+              <Printer className="h-5 w-5" />
+            </button>
             <button
               onClick={() => setShowTagModal(true)}
               className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"
@@ -451,6 +461,14 @@ export function FicDetailPage() {
           ficId={fic.id}
           ficTags={fic.tags}
           onClose={() => setShowTagModal(false)}
+        />
+      )}
+
+      {showPrintModal && (
+        <PrintExportModal
+          ficId={fic.id}
+          ficTitle={fic.title}
+          onClose={() => setShowPrintModal(false)}
         />
       )}
 

@@ -31,6 +31,27 @@ def test_clean_chapter_html_no_body():
     assert "<p>Simple content</p>" in result
 
 
+def test_clean_chapter_html_strips_author_notes():
+    raw = """<body>
+<div class="fff_chapter_notes fff_head_notes">
+    <b>Author's Note:</b>
+    <blockquote class="userstuff"><p>Hello readers!</p></blockquote>
+</div>
+<div class="userstuff module"><p>Chapter content here.</p></div>
+<div class="fff_chapter_notes fff_foot_notes">
+    <b>Notes for the Chapter:</b>
+    <blockquote class="userstuff"><p>See you next time.</p></blockquote>
+</div>
+</body>"""
+
+    result = clean_chapter_html(raw)
+
+    assert "fff_chapter_notes" not in result
+    assert "Hello readers!" not in result
+    assert "See you next time." not in result
+    assert "Chapter content here." in result
+
+
 def test_save_chapters_as_html():
     chapters = [
         {"chapter_number": 1, "html_content": "<body><p>Chapter 1</p></body>"},

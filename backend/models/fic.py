@@ -98,6 +98,9 @@ class Chapter(Base):
     chapter_number: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str | None] = mapped_column(String(500))
     html_path: Mapped[str | None] = mapped_column(Text)
+    chapter_summary: Mapped[str | None] = mapped_column(Text)
+    author_note: Mapped[str | None] = mapped_column(Text)
+    author_note_end: Mapped[str | None] = mapped_column(Text)
     word_count: Mapped[int | None] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now()
