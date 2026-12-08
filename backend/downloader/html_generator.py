@@ -19,6 +19,10 @@ _HTML_WRAPPER_PATTERN = re.compile(
 _BODY_PATTERN = re.compile(
     r"<body[^>]*>(.*)</body>", re.IGNORECASE | re.DOTALL
 )
+_FFF_NOTES_PATTERN = re.compile(
+    r'<div\s+class="fff_chapter_notes\s+fff_(?:head|foot)_notes">.*?</div>',
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 # Cleans EPUB chapter HTML for standalone web reading
@@ -40,6 +44,7 @@ def clean_chapter_html(raw_html: str) -> str:
         html = _EPUB_HEAD_PATTERN.sub("", html)
 
     html = _EPUB_STYLE_PATTERN.sub("", html)
+    html = _FFF_NOTES_PATTERN.sub("", html)
     html = html.strip()
 
     return html

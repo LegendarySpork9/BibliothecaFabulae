@@ -184,11 +184,15 @@ def extract_chapters(epub_path: str) -> list[dict]:
 
                 chapter_num += 1
                 title = _extract_chapter_title(html_content, chapter_num)
+                notes = _extract_chapter_notes(html_content)
                 word_count = _count_words(html_content)
 
                 chapters.append({
                     "chapter_number": chapter_num,
                     "title": title,
+                    "chapter_summary": notes["chapter_summary"],
+                    "author_note": notes["author_note"],
+                    "author_note_end": notes["author_note_end"],
                     "html_content": html_content,
                     "word_count": word_count,
                 })
@@ -300,6 +304,61 @@ def _extract_chapter_title(html: str, default_num: int) -> str:
         pass
 
     return f"Chapter {default_num}"
+
+
+_FFF_HEAD_NOTES_PATTERN = re.compile(
+    r'<div\s+class="fff_chapter_notes\s+fff_head_notes">(.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+_FFF_FOOT_NOTES_PATTERN = re.compile(
+    r'<div\s+class="fff_chapter_notes\s+fff_foot_notes">(.*?)</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+_FFF_LABELLED_BLOCK_PATTERN = re.compile(
+    r'<b>(.*?)</b>\s*<blockquote\s+class="userstuff">\s*(.*?)\s*</blockquote>',
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _extract_chapter_notes(html: str) -> dict:
+    result = {"chapter_summary": None, "author_note": None, "author_note_end": None}
+
+    head_match = _FFF_HEAD_NOTES_PATTERN.search(html)
+    if head_match:
+        head_notes = []
+
+        for label, content in _FFF_LABELLED_BLOCK_PATTERN.findall(head_match.group(1)):
+            content = content.strip()
+
+            if not content:
+                continue
+
+            if "summary" in label.lower():
+                result["chapter_summary"] = content
+
+            else:
+                head_notes.append(content)
+
+        if head_notes:
+            result["author_note"] = "\n".join(head_notes)
+
+    foot_match = _FFF_FOOT_NOTES_PATTERN.search(html)
+
+    if foot_match:
+        foot_notes = []
+
+        for _, content in _FFF_LABELLED_BLOCK_PATTERN.findall(foot_match.group(1)):
+            content = content.strip()
+
+            if content:
+                foot_notes.append(content)
+                
+        if foot_notes:
+            result["author_note_end"] = "\n".join(foot_notes)
+
+    return result
 
 
 # Counts words in an HTML string by stripping tags

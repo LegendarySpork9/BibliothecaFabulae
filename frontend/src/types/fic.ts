@@ -50,6 +50,9 @@ export interface ChapterSummary {
 }
 
 export interface ChapterContent extends ChapterSummary {
+  chapter_summary: string | null;
+  author_note: string | null;
+  author_note_end: string | null;
   content: string;
 }
 

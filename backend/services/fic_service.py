@@ -148,6 +148,9 @@ async def store_downloaded_fic(
             chapter_number=ch_data["chapter_number"],
             title=ch_data.get("title"),
             html_path=chapter_paths[i] if i < len(chapter_paths) else None,
+            chapter_summary=ch_data.get("chapter_summary"),
+            author_note=ch_data.get("author_note"),
+            author_note_end=ch_data.get("author_note_end"),
             word_count=ch_data.get("word_count"),
         )
         db.add(chapter)
@@ -593,6 +596,9 @@ async def get_chapter_content(db: AsyncSession, chapter_id: int) -> dict:
         "chapter_number": chapter.chapter_number,
         "title": chapter.title,
         "word_count": chapter.word_count,
+        "chapter_summary": chapter.chapter_summary,
+        "author_note": chapter.author_note,
+        "author_note_end": chapter.author_note_end,
         "content": content,
     }
 

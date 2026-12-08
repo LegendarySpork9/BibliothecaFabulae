@@ -304,6 +304,28 @@ export function ReaderPage() {
           <div className="min-h-screen" />
         ) : (
           <>
+            {chapterContent?.chapter_summary && (
+              <div className="mb-4 border-l-4 border-amber-400 dark:border-amber-500 bg-amber-50 dark:bg-amber-950/30 rounded-r-lg px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400 mb-2">
+                  Chapter Summary
+                </p>
+                <div
+                  className={`prose dark:prose-invert prose-sm max-w-none text-gray-700 dark:text-gray-300 ${FONT_FAMILY_CLASSES[settings.fontFamily]}`}
+                  dangerouslySetInnerHTML={{ __html: chapterContent.chapter_summary }}
+                />
+              </div>
+            )}
+            {chapterContent?.author_note && (
+              <div className="mb-6 border-l-4 border-indigo-400 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30 rounded-r-lg px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400 mb-2">
+                  Author's Note
+                </p>
+                <div
+                  className={`prose dark:prose-invert prose-sm max-w-none text-gray-700 dark:text-gray-300 ${FONT_FAMILY_CLASSES[settings.fontFamily]}`}
+                  dangerouslySetInnerHTML={{ __html: chapterContent.author_note }}
+                />
+              </div>
+            )}
             <div
               ref={contentRef}
               className={`reader-content max-w-none pb-12 ${FONT_SIZE_CLASSES[settings.fontSize]} ${FONT_FAMILY_CLASSES[settings.fontFamily]} ${LINE_SPACING_CLASSES[settings.lineSpacing]}`}
@@ -312,6 +334,17 @@ export function ReaderPage() {
                   .replace(/<h[1-6][^>]*class="fff_chapter_title"[^>]*>[\s\S]*?<\/h[1-6]>/gi, ""),
               }}
             />
+            {chapterContent?.author_note_end && (
+              <div className="mt-8 mb-6 border-l-4 border-indigo-400 dark:border-indigo-500 bg-indigo-50 dark:bg-indigo-950/30 rounded-r-lg px-4 py-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-400 mb-2">
+                  End Notes
+                </p>
+                <div
+                  className={`prose dark:prose-invert prose-sm max-w-none text-gray-700 dark:text-gray-300 ${FONT_FAMILY_CLASSES[settings.fontFamily]}`}
+                  dangerouslySetInnerHTML={{ __html: chapterContent.author_note_end }}
+                />
+              </div>
+            )}
             <ChapterNav />
           </>
         )}
