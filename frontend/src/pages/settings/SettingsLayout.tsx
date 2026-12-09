@@ -11,6 +11,7 @@ import {
   ScrollText,
   Tags,
   UserCircle,
+  Volume2,
 } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 
@@ -18,6 +19,7 @@ const tabs = [
   { to: "/settings/sources", label: "Sources", icon: Globe },
   { to: "/settings/sync", label: "Sync", icon: RefreshCw },
   { to: "/settings/storage", label: "Storage", icon: HardDrive },
+  { to: "/settings/audio", label: "Audio", icon: Volume2 },
   { to: "/settings/theme", label: "Theme", icon: Palette },
   { to: "/settings/account", label: "Account", icon: UserCircle },
   { to: "/settings/backup", label: "Backup", icon: Archive },

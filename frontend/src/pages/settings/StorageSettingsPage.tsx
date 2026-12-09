@@ -114,7 +114,6 @@ export function StorageSettingsPage() {
               { label: "HTML Files", bytes: storage.breakdown.fics_html },
               { label: "EPUB Files", bytes: storage.breakdown.fics_epub },
               { label: "Audio Cache", bytes: storage.breakdown.audio },
-              { label: "Database", bytes: storage.breakdown.database },
               { label: "Other", bytes: storage.breakdown.other },
             ].map(({ label, bytes }) => (
               <div
@@ -130,6 +129,10 @@ export function StorageSettingsPage() {
               <span>{formatBytes(storage.storage_used_bytes)}</span>
             </div>
             <div className="border-t border-gray-200 dark:border-gray-700 pt-2 mt-2 flex justify-between text-gray-600 dark:text-gray-400">
+              <span>Database</span>
+              <span>{formatBytes(storage.database_bytes)}</span>
+            </div>
+            <div className="flex justify-between text-gray-600 dark:text-gray-400">
               <span>Disk Used</span>
               <span>{formatBytes(storage.disk_used_bytes)}</span>
             </div>

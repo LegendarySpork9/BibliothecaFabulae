@@ -8,6 +8,8 @@ export interface ReaderSettings {
   width: "narrow" | "medium" | "wide";
   ttsVoiceURI: string | null;
   ttsRate: number;
+  ttsMode: "browser" | "server" | null;
+  ttsEdgeVoice: string;
 }
 
 const STORAGE_KEY = "reader-settings";
@@ -20,6 +22,8 @@ const DEFAULTS: ReaderSettings = {
   width: "medium",
   ttsVoiceURI: null,
   ttsRate: 1.0,
+  ttsMode: null,
+  ttsEdgeVoice: "en-US-AriaNeural",
 };
 
 function loadSettings(): ReaderSettings {

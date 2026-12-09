@@ -28,6 +28,8 @@ export interface UseTTSReturn {
 const supported =
   typeof window !== "undefined" && "speechSynthesis" in window;
 
+const SEPARATOR_RE = /^[\s*~\-=_·•—–#+.]{1,10}$/;
+
 function getVoices(): SpeechSynthesisVoice[] {
   if (!supported) return [];
   return speechSynthesis.getVoices();
@@ -143,18 +145,25 @@ export function useTTS({
       return;
     }
 
-    const utterance = new SpeechSynthesisUtterance(
-      paragraphTexts.current[internalIdx]
-    );
-
-    const voice = resolveVoice();
-    if (voice) utterance.voice = voice;
-    utterance.rate = clampRate(rateRef.current);
-
+    const text = paragraphTexts.current[internalIdx];
     const domIdx = paragraphIndices.current[internalIdx];
     speakingIdx.current = internalIdx;
     setCurrentParagraph(domIdx);
     onParagraphChangeRef.current(domIdx);
+
+    if (SEPARATOR_RE.test(text.trim())) {
+      setTimeout(() => {
+        if (!isSpeaking.current) return;
+        speakParagraphRef.current(internalIdx + 1);
+      }, 2500);
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text);
+
+    const voice = resolveVoice();
+    if (voice) utterance.voice = voice;
+    utterance.rate = clampRate(rateRef.current);
 
     utterance.onend = () => {
       if (!isSpeaking.current) return;

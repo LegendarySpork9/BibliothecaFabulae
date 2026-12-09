@@ -27,8 +27,8 @@ async def test_get_storage_info_valid_directory(db_session: AsyncSession, tmp_pa
     assert "fics_html" in result["breakdown"]
     assert "fics_epub" in result["breakdown"]
     assert "audio" in result["breakdown"]
-    assert "database" in result["breakdown"]
     assert "other" in result["breakdown"]
+    assert "database_bytes" in result
 
 
 # Test that get_storage_info calculates subdirectory sizes correctly
@@ -51,7 +51,7 @@ async def test_get_storage_info_with_subdirectories(db_session: AsyncSession, tm
     assert result["breakdown"]["fics_html"] == 100
     assert result["breakdown"]["audio"] == 200
     assert result["breakdown"]["fics_epub"] == 0
-    assert result["breakdown"]["database"] == 0
+    assert result["database_bytes"] >= 0
 
 
 # Test that get_storage_info raises ValueError when no settings exist
