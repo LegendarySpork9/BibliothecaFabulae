@@ -11,7 +11,10 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 
 import { clearReadingPosition, getChapterContent, getFic, getReadingPosition, saveReadingPosition } from "../api/fics";
+import { getChapterAudioCache } from "../api/audio";
+import { AudioGenerationBar } from "../components/reader/AudioGenerationBar";
 import { TTSControls } from "../components/reader/TTSControls";
+import { TTSModeModal } from "../components/reader/TTSModeModal";
 import { useReadingPosition } from "../hooks/useReadingPosition";
 import {
   FONT_FAMILY_CLASSES,
@@ -22,6 +25,7 @@ import {
   useReaderSettings,
 } from "../hooks/useReaderSettings";
 import { useTTS } from "../hooks/useTTS";
+import { useServerTTS } from "../hooks/useServerTTS";
 
 export function ReaderPage() {
   const { ficId } = useParams<{ ficId: string }>();
@@ -74,6 +78,11 @@ export function ReaderPage() {
   const currentChapter =
     fic && currentChapterIdx !== null ? fic.chapters[currentChapterIdx] : null;
 
+  const nextChapter =
+    fic && currentChapterIdx !== null && currentChapterIdx + 1 < fic.chapters.length
+      ? fic.chapters[currentChapterIdx + 1]
+      : null;
+
   const { data: chapterContent, isLoading: loadingContent } = useQuery({
     queryKey: ["chapter-content", ficId, currentChapter?.id],
     queryFn: () =>
@@ -100,32 +109,68 @@ export function ReaderPage() {
   });
 
   const [ttsActive, setTtsActive] = useState(false);
+  const [ttsMode, setTtsMode] = useState<"browser" | "server" | null>(
+    settings.ttsMode,
+  );
+  const [showTtsModeModal, setShowTtsModeModal] = useState(false);
+  const [isCached, setIsCached] = useState(false);
 
-  const tts = useTTS({
-    contentRef,
-    contentLoaded: !!chapterContent && !loadingContent,
-    chapterIndex: currentChapterIdx ?? 0,
-    totalChapters: fic?.chapters.length ?? 0,
-    voiceURI: settings.ttsVoiceURI,
-    rate: settings.ttsRate,
-    onChapterAdvance: () => {
-      setCurrentChapterIdx((prev) => {
-        const next = (prev ?? 0) + 1;
-        if (next < (fic?.chapters.length ?? 0)) {
-          window.scrollTo(0, 0);
-          return next;
-        }
-        return prev;
-      });
-    },
-    onParagraphChange: (idx: number) => {
+  useEffect(() => {
+    if (!currentChapter) return;
+    setIsCached(false);
+    getChapterAudioCache(Number(ficId), currentChapter.id)
+      .then((cache) => setIsCached(cache.cached))
+      .catch(() => setIsCached(false));
+  }, [ficId, currentChapter?.id]);
+
+  const handleChapterAdvance = useCallback(() => {
+    setCurrentChapterIdx((prev) => {
+      const next = (prev ?? 0) + 1;
+      if (next < (fic?.chapters.length ?? 0)) {
+        window.scrollTo(0, 0);
+        return next;
+      }
+      return prev;
+    });
+  }, [fic?.chapters.length]);
+
+  const handleParagraphChange = useCallback(
+    (idx: number) => {
       saveReadingPosition(Number(ficId), {
         chapter_index: currentChapterIdx ?? 0,
         paragraph_index: idx,
         char_offset: 0,
       }).catch(() => {});
     },
+    [ficId, currentChapterIdx],
+  );
+
+  const browserTts = useTTS({
+    contentRef,
+    contentLoaded: !!chapterContent && !loadingContent,
+    chapterIndex: currentChapterIdx ?? 0,
+    totalChapters: fic?.chapters.length ?? 0,
+    voiceURI: settings.ttsVoiceURI,
+    rate: settings.ttsRate,
+    onChapterAdvance: handleChapterAdvance,
+    onParagraphChange: handleParagraphChange,
   });
+
+  const serverTts = useServerTTS({
+    ficId: Number(ficId),
+    chapterId: currentChapter?.id ?? null,
+    nextChapterId: nextChapter?.id ?? null,
+    contentRef,
+    contentLoaded: !!chapterContent && !loadingContent,
+    chapterIndex: currentChapterIdx ?? 0,
+    totalChapters: fic?.chapters.length ?? 0,
+    voiceShortName: settings.ttsEdgeVoice,
+    rate: settings.ttsRate,
+    onChapterAdvance: handleChapterAdvance,
+    onParagraphChange: handleParagraphChange,
+  });
+
+  const activeTts = ttsMode === "server" ? serverTts : browserTts;
 
   useEffect(() => {
     if (!chapterContent || !contentRef.current) return;
@@ -161,13 +206,91 @@ export function ReaderPage() {
     setTimeout(tryScroll, 200);
   }, [chapterContent, currentChapterIdx, savedPosition, chapterParam]);
 
+  useEffect(() => {
+    if (!contentRef.current || !chapterContent) return;
+
+    const separatorPattern = /^[\s*~\-=_·•—–#+]{1,10}$/;
+
+    contentRef.current.querySelectorAll("p").forEach((p) => {
+      const text = p.textContent?.trim() ?? "";
+
+      if (text && separatorPattern.test(text)) {
+        p.style.textAlign = "center";
+      }
+    });
+  }, [chapterContent]);
+
   const goToChapter = useCallback(
     (idx: number) => {
-      if (tts.isPlaying || tts.isPaused) tts.stop();
+      if (activeTts.isPlaying || activeTts.isPaused) activeTts.stop();
       setCurrentChapterIdx(idx);
       window.scrollTo(0, 0);
     },
-    [tts]
+    [activeTts]
+  );
+
+  const getSavedParagraph = useCallback(() => {
+    if (
+      savedPosition?.chapter_index === currentChapterIdx &&
+      savedPosition?.paragraph_index != null &&
+      savedPosition.paragraph_index > 0
+    ) {
+      return savedPosition.paragraph_index;
+    }
+
+    return undefined;
+  }, [savedPosition, currentChapterIdx]);
+
+  const handleVolumeClick = useCallback(() => {
+    if (ttsActive) {
+      activeTts.stop();
+      setTtsActive(false);
+      return;
+    }
+
+    const resumeFrom = getSavedParagraph();
+
+    if (ttsMode !== null) {
+      setTtsActive(true);
+
+      if (ttsMode === "browser") {
+        browserTts.play(resumeFrom);
+      } else if (ttsMode === "server") {
+        if (serverTts.generationStatus === "ready") {
+          serverTts.play(resumeFrom);
+        } else {
+          serverTts.generateAudio();
+        }
+      }
+    } else {
+      setShowTtsModeModal(true);
+    }
+  }, [ttsActive, ttsMode, activeTts, browserTts, serverTts, getSavedParagraph]);
+
+  const handleSelectBrowser = useCallback(() => {
+    setTtsMode("browser");
+    setShowTtsModeModal(false);
+    setTtsActive(true);
+    browserTts.play(getSavedParagraph());
+  }, [browserTts, getSavedParagraph]);
+
+  const handleSelectServer = useCallback(
+    (remember: boolean) => {
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) {
+        updateSetting("ttsMode", "server");
+      }
+
+      if (serverTts.generationStatus === "ready") {
+        serverTts.play(getSavedParagraph());
+      } else {
+        serverTts.generateAudio();
+      }
+    },
+    [serverTts, updateSetting],
   );
 
   useEffect(() => {
@@ -176,19 +299,19 @@ export function ReaderPage() {
 
       if (ttsActive && e.key === " " && !e.shiftKey) {
         e.preventDefault();
-        if (tts.isPlaying) tts.pause();
-        else if (tts.isPaused) tts.resume();
-        else tts.play();
+        if (activeTts.isPlaying) activeTts.pause();
+        else if (activeTts.isPaused) activeTts.resume();
+        else activeTts.play();
         return;
       }
 
       if (ttsActive && e.shiftKey && e.key === "ArrowLeft") {
-        tts.skipBackward();
+        activeTts.skipBackward();
         return;
       }
 
       if (ttsActive && e.shiftKey && e.key === "ArrowRight") {
-        tts.skipForward();
+        activeTts.skipForward();
         return;
       }
 
@@ -207,17 +330,19 @@ export function ReaderPage() {
     window.addEventListener("keydown", handleKeyDown);
 
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [fic, currentChapterIdx, ficId, navigate, goToChapter, ttsActive, tts]);
+  }, [fic, currentChapterIdx, ficId, navigate, goToChapter, ttsActive, activeTts]);
 
   useEffect(() => {
     if (!contentRef.current) return;
+    if (ttsMode === "server") return;
+
     const paragraphs = contentRef.current.querySelectorAll("p");
 
     paragraphs.forEach((p) => p.classList.remove("tts-speaking"));
 
-    if ((tts.isPlaying || tts.isPaused) && paragraphs[tts.currentParagraph]) {
-      paragraphs[tts.currentParagraph].classList.add("tts-speaking");
-      paragraphs[tts.currentParagraph].scrollIntoView({
+    if ((browserTts.isPlaying || browserTts.isPaused) && paragraphs[browserTts.currentParagraph]) {
+      paragraphs[browserTts.currentParagraph].classList.add("tts-speaking");
+      paragraphs[browserTts.currentParagraph].scrollIntoView({
         behavior: "smooth",
         block: "center",
       });
@@ -226,7 +351,7 @@ export function ReaderPage() {
     return () => {
       paragraphs.forEach((p) => p.classList.remove("tts-speaking"));
     };
-  }, [tts.currentParagraph, tts.isPlaying, tts.isPaused]);
+  }, [browserTts.currentParagraph, browserTts.isPlaying, browserTts.isPaused, ttsMode]);
 
   if (!fic || currentChapterIdx === null) {
     return (
@@ -287,27 +412,17 @@ export function ReaderPage() {
               {fic.title}
             </span>
             <div className="flex items-center gap-1">
-              {tts.isSupported && (
-                <button
-                  onClick={() => {
-                    if (ttsActive) {
-                      tts.stop();
-                      setTtsActive(false);
-                    } else {
-                      setTtsActive(true);
-                      tts.play();
-                    }
-                  }}
-                  className={`p-1.5 rounded transition-colors ${
-                    ttsActive
-                      ? "text-indigo-500 hover:text-indigo-400"
-                      : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
-                  }`}
-                  title="Text-to-Speech"
-                >
-                  <Volume2 className="h-4 w-4" />
-                </button>
-              )}
+              <button
+                onClick={handleVolumeClick}
+                className={`p-1.5 rounded transition-colors ${
+                  ttsActive
+                    ? "text-indigo-500 hover:text-indigo-400"
+                    : "text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
+                }`}
+                title="Text-to-Speech"
+              >
+                <Volume2 className="h-4 w-4" />
+              </button>
               <button
                 onClick={() => setShowSettings(!showSettings)}
                 className="p-1.5 rounded text-gray-500 hover:text-gray-700 dark:hover:text-gray-300"
@@ -318,6 +433,14 @@ export function ReaderPage() {
           </div>
         </div>
       </div>
+
+      {ttsActive && ttsMode === "server" && (
+        <AudioGenerationBar
+          status={serverTts.generationStatus}
+          progress={serverTts.generationProgress}
+          errorMessage={serverTts.errorMessage}
+        />
+      )}
 
       {showSettings && (
         <div className="border-b border-gray-200 dark:border-gray-700 bg-inherit">
@@ -444,17 +567,38 @@ export function ReaderPage() {
         <div className="pb-12" />
       </div>
 
-      {tts.isSupported && ttsActive && (
+      {ttsActive && (
         <TTSControls
-          tts={tts}
+          tts={activeTts}
           voiceURI={settings.ttsVoiceURI}
           rate={settings.ttsRate}
           onVoiceChange={(uri) => updateSetting("ttsVoiceURI", uri)}
           onRateChange={(r) => updateSetting("ttsRate", r)}
           onClose={() => {
-            tts.stop();
+            activeTts.stop();
             setTtsActive(false);
           }}
+          mode={ttsMode ?? "browser"}
+          edgeVoice={settings.ttsEdgeVoice}
+          onEdgeVoiceChange={(v) => updateSetting("ttsEdgeVoice", v)}
+          onSwitchMode={() => {
+            activeTts.stop();
+            setTtsActive(false);
+            setTtsMode(null);
+            updateSetting("ttsMode", null);
+            setShowTtsModeModal(true);
+          }}
+        />
+      )}
+
+      {showTtsModeModal && (
+        <TTSModeModal
+          isCached={isCached}
+          edgeVoice={settings.ttsEdgeVoice}
+          onEdgeVoiceChange={(v) => updateSetting("ttsEdgeVoice", v)}
+          onSelectBrowser={handleSelectBrowser}
+          onSelectServer={handleSelectServer}
+          onClose={() => setShowTtsModeModal(false)}
         />
       )}
     </div>

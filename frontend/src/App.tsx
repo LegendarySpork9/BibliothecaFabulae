@@ -31,6 +31,7 @@ import { SearchPage } from "./pages/SearchPage";
 import { SystemLogsPage } from "./pages/SystemLogsPage";
 import { CollectionsSettingsPage } from "./pages/settings/CollectionsSettingsPage";
 import { TagsSettingsPage } from "./pages/settings/TagsSettingsPage";
+import { AudioSettingsPage } from "./pages/settings/AudioSettingsPage";
 import { SetupWizard } from "./pages/setup/SetupWizard";
 
 const queryClient = new QueryClient({
@@ -109,6 +110,7 @@ function App() {
                       element={<CollectionsSettingsPage />}
                     />
                     <Route path="tags" element={<TagsSettingsPage />} />
+                    <Route path="audio" element={<AudioSettingsPage />} />
                   </Route>
                   <Route
                     path="/"

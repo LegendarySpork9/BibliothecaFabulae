@@ -59,6 +59,17 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
         if stuck_jobs.rowcount:
             logger.info("Reset %d stuck download jobs after restart", stuck_jobs.rowcount)
 
+        from backend.models.audio import AudioJob
+
+        stuck_audio = await db.execute(
+            update(AudioJob)
+            .where(AudioJob.status.in_(["queued", "generating"]))
+            .values(status="failed", status_message="Interrupted — app restarted", completed_at=utcnow())
+        )
+
+        if stuck_audio.rowcount:
+            logger.info("Reset %d stuck audio jobs after restart", stuck_audio.rowcount)
+
         await db.commit()
 
         if purged:
@@ -66,6 +77,8 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
 
     _add_job("download_cleanup", _run_download_cleanup, "0 7 * * *")
     _add_job("log_purge", _run_log_purge, "0 4 * * *")
+    _add_job("audio_cache_cleanup", _run_audio_cache_cleanup, "0 5 * * *")
+    _add_job("audio_preview_cleanup", _run_audio_preview_cleanup, "0 * * * *")
 
     logger.info("Scheduler initialised with %d source(s)", len(sources))
 
@@ -239,3 +252,43 @@ async def _run_download_cleanup() -> None:
         except Exception:
             await db.rollback()
             logger.exception("Download cleanup job failed")
+
+
+async def _run_audio_cache_cleanup() -> None:
+    if _session_factory is None:
+        return
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.audio_service import enforce_storage_budget, purge_expired_audio, purge_old_previews
+
+            expired = await purge_expired_audio(db)
+            evicted = await enforce_storage_budget(db)
+            previews = await purge_old_previews(db)
+            await db.commit()
+
+            if expired or evicted or previews:
+                logger.info("Audio cache cleanup: expired %d, evicted %d, previews %d", expired, evicted, previews)
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Audio cache cleanup failed")
+
+
+async def _run_audio_preview_cleanup() -> None:
+    if _session_factory is None:
+        return
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.audio_service import purge_old_previews
+
+            purged = await purge_old_previews(db)
+            await db.commit()
+
+            if purged:
+                logger.info("Preview cleanup: removed %d old preview files", purged)
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Audio preview cleanup failed")

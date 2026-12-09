@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     ENVIRONMENT: str = "production"
     FLARESOLVERR_URL: str = ""
+    EDGE_TTS_DEFAULT_VOICE: str = "en-US-AriaNeural"
+    AUDIO_GENERATION_TIMEOUT: int = 300
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

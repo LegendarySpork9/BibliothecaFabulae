@@ -65,12 +65,12 @@ export interface StorageInfo {
   disk_total_bytes: number;
   disk_used_bytes: number;
   disk_free_bytes: number;
+  database_bytes: number;
   storage_used_bytes: number;
   breakdown: {
     fics_html: number;
     fics_epub: number;
     audio: number;
-    database: number;
     other: number;
   };
 }
@@ -86,4 +86,51 @@ export interface HealthResponse {
   status: string;
   version: string;
   setup_complete: boolean;
+}
+
+export interface AudioJob {
+  id: number;
+  fic_id: number;
+  chapter_id: number;
+  audio_type: string;
+  voice_short_name: string;
+  status: "queued" | "generating" | "complete" | "failed";
+  status_message: string | null;
+  total_paragraphs: number | null;
+  completed_paragraphs: number;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export interface AudioCacheInfo {
+  cached: boolean;
+  paragraph_count?: number;
+  voice_short_name?: string;
+  audio_type?: string;
+}
+
+export interface EdgeTTSVoice {
+  short_name: string;
+  friendly_name: string;
+  locale: string;
+  gender: string;
+}
+
+export interface AudioStorageInfo {
+  total_bytes: number;
+  budget_mb: number;
+  utilization_pct: number;
+  cached_chapters: number;
+  config: {
+    max_budget_mb: number;
+    cache_ttl_days: number;
+    favourite_retention_permanent: boolean;
+  };
+}
+
+export interface AudioCacheSummary {
+  fic_id: number;
+  fic_title: string;
+  chapter_count: number;
+  total_bytes: number;
 }

@@ -22,6 +22,7 @@ import backend.models.download_job  # noqa: F401
 import backend.models.collection  # noqa: F401
 import backend.models.saved_filter  # noqa: F401
 import backend.models.system_log  # noqa: F401
+import backend.models.audio  # noqa: F401
 from backend.core.config import settings
 from backend.models.base import Base
 
