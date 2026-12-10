@@ -140,6 +140,107 @@ function TagRow({ label, items, color }: { label: string; items: string[]; color
   );
 }
 
+const GENDER_OPTIONS = ["Male", "Female", "Non-binary"] as const;
+
+function CharacterGenderModal({
+  character,
+  onSave,
+  onClose,
+}: {
+  character: { id: number; name: string; gender: string | null };
+  onSave: (charId: number, gender: string | null) => void;
+  onClose: () => void;
+}) {
+  const [selected, setSelected] = useState<string>(character.gender ?? "");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div
+        className="bg-gray-800 rounded-xl shadow-xl w-full max-w-xs mx-4 border border-gray-700"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-5 py-4 border-b border-gray-700">
+          <h3 className="text-sm font-semibold text-gray-100">Set Gender</h3>
+          <p className="text-xs text-gray-400 mt-0.5">{character.name}</p>
+        </div>
+        <div className="p-4 space-y-2">
+          {[{ value: "", label: "Unknown" }, ...GENDER_OPTIONS.map((g) => ({ value: g, label: g }))].map((opt) => (
+            <button
+              key={opt.value}
+              onClick={() => setSelected(opt.value)}
+              className={`w-full text-left px-3 py-2 text-sm rounded-lg transition-colors ${
+                selected === opt.value
+                  ? "bg-indigo-600 text-white"
+                  : "bg-gray-700 text-gray-300 hover:bg-gray-600"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <div className="px-4 pb-4 flex gap-2">
+          <button
+            onClick={onClose}
+            className="flex-1 px-3 py-2 text-sm rounded-lg bg-gray-700 text-gray-300 hover:bg-gray-600 transition-colors"
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onSave(character.id, selected || null)}
+            className="flex-1 px-3 py-2 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition-colors"
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CharacterRow({ characters }: { characters: { id: number; name: string; gender: string | null }[] }) {
+  const [editingChar, setEditingChar] = useState<{ id: number; name: string; gender: string | null } | null>(null);
+  const queryClient = useQueryClient();
+
+  if (characters.length === 0) return null;
+
+  const handleGenderSave = async (charId: number, gender: string | null) => {
+    const { updateCharacterGender } = await import("../api/dialogue");
+    await updateCharacterGender(charId, gender);
+    setEditingChar(null);
+    queryClient.invalidateQueries({ queryKey: ["fic"] });
+  };
+
+  return (
+    <>
+      <div className="flex gap-3 items-baseline">
+        <span className="text-gray-500 dark:text-gray-400 w-32 shrink-0 text-right text-sm leading-5">
+          Characters:
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {characters.map((char) => (
+            <button
+              key={char.id}
+              onClick={() => setEditingChar(char)}
+              className="inline-block px-2 py-0.5 text-xs rounded-full cursor-pointer transition-colors bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800/40"
+              title={`${char.name} — ${char.gender ?? "Unknown gender"} (click to change)`}
+            >
+              {char.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {editingChar && (
+        <CharacterGenderModal
+          character={editingChar}
+          onSave={handleGenderSave}
+          onClose={() => setEditingChar(null)}
+        />
+      )}
+    </>
+  );
+}
+
 export function FicDetailPage() {
   const { ficId } = useParams<{ ficId: string }>();
   const navigate = useNavigate();
@@ -361,7 +462,7 @@ export function FicDetailPage() {
           <TagRow label="Categories" items={categories} color="purple" />
           <TagRow label="Fandoms" items={fic.fandoms.map((f) => f.name)} color="cyan" />
           <TagRow label="Relationships" items={fic.relationships.map((r) => r.name)} color="pink" />
-          <TagRow label="Characters" items={fic.characters.map((c) => c.name)} color="blue" />
+          <CharacterRow characters={fic.characters} />
           <TagRow label="Additional Tags" items={fic.tags.filter((t) => t.tag_type === "source").map((t) => t.name)} color="green" />
           <TagRow label="User Tags" items={fic.tags.filter((t) => t.tag_type === "user_defined").map((t) => t.name)} color="indigo" />
 

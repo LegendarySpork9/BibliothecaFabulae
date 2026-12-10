@@ -10,6 +10,10 @@ export interface ReaderSettings {
   ttsRate: number;
   ttsMode: "browser" | "server" | null;
   ttsEdgeVoice: string;
+  ttsAudioType: "basic" | "gendered";
+  ttsGenderedNarrator: string;
+  ttsGenderedMale: string;
+  ttsGenderedFemale: string;
 }
 
 const STORAGE_KEY = "reader-settings";
@@ -24,6 +28,10 @@ const DEFAULTS: ReaderSettings = {
   ttsRate: 1.0,
   ttsMode: null,
   ttsEdgeVoice: "en-US-AriaNeural",
+  ttsAudioType: "basic",
+  ttsGenderedNarrator: "en-US-AriaNeural",
+  ttsGenderedMale: "en-US-GuyNeural",
+  ttsGenderedFemale: "en-US-JennyNeural",
 };
 
 function loadSettings(): ReaderSettings {

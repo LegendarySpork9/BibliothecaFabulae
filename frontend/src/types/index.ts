@@ -132,5 +132,35 @@ export interface AudioCacheSummary {
   fic_id: number;
   fic_title: string;
   chapter_count: number;
+  entry_count: number;
+  audio_types: Record<string, number>;
   total_bytes: number;
+}
+
+export interface DialogueAttribution {
+  paragraph_index: number;
+  segment_type:
+    | "narration"
+    | "male_dialogue"
+    | "female_dialogue"
+    | "unknown_dialogue";
+  speaker_name: string | null;
+  character_id: number | null;
+  is_manual_edit: boolean;
+}
+
+export interface GenderedVoiceConfig {
+  fic_id: number | null;
+  narrator_voice: string;
+  male_voice: string;
+  female_voice: string;
+  unknown_voice: string | null;
+}
+
+export interface ChapterNlpStatus {
+  chapter_id: number;
+  status: "pending" | "processing" | "complete" | "failed";
+  engine: string;
+  error_message: string | null;
+  processed_at: string | null;
 }

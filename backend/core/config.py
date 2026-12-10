@@ -21,6 +21,9 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "production"
     FLARESOLVERR_URL: str = ""
     EDGE_TTS_DEFAULT_VOICE: str = "en-US-AriaNeural"
+    EDGE_TTS_DEFAULT_NARRATOR_VOICE: str = "en-US-AriaNeural"
+    EDGE_TTS_DEFAULT_MALE_VOICE: str = "en-US-GuyNeural"
+    EDGE_TTS_DEFAULT_FEMALE_VOICE: str = "en-US-JennyNeural"
     AUDIO_GENERATION_TIMEOUT: int = 300
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}

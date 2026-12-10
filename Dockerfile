@@ -19,7 +19,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 COPY Deployments/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir tensorflow-cpu && \
+    pip install --no-cache-dir --no-deps booknlp && \
+    pip install --no-cache-dir spacy transformers tokenizers huggingface-hub safetensors && \
+    python -m spacy download en_core_web_sm && \
+    python -c "from booknlp.booknlp import BookNLP; BookNLP('en', {'pipeline': 'entity,quote'})" || true
 
 COPY backend/ ./backend/
 COPY alembic/ ./alembic/

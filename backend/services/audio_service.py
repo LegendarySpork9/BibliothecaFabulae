@@ -51,7 +51,16 @@ async def start_audio_generation(
     cached = await get_cached_audio(db, fic_id, chapter_id, audio_type)
 
     if cached and cached.voice_short_name == voice_short_name:
-        return {"status": "cached", "cache_id": cached.id}
+        if audio_type == "gendered" and cached.voice_config_hash:
+            from backend.services.dialogue_service import compute_voice_config_hash, get_voice_config
+            current_config = await get_voice_config(db, fic_id)
+            current_hash = compute_voice_config_hash(current_config)
+            if cached.voice_config_hash != current_hash:
+                await delete_chapter_audio(db, fic_id, chapter_id, audio_type)
+            else:
+                return {"status": "cached", "cache_id": cached.id}
+        else:
+            return {"status": "cached", "cache_id": cached.id}
 
     existing = await get_audio_job_for_chapter(db, chapter_id, audio_type)
 
@@ -135,8 +144,9 @@ async def run_audio_generation(
                 html_content = f.read()
 
             storage_path = await _get_storage_path(db)
+            dir_suffix = f"_{audio_type}" if audio_type != "basic" else ""
             output_dir = os.path.join(
-                storage_path, "audio", str(fic_id), str(chapter_id)
+                storage_path, "audio", str(fic_id), f"{chapter_id}{dir_suffix}"
             )
 
             async def on_progress(completed: int, total: int) -> None:
@@ -144,10 +154,46 @@ async def run_audio_generation(
                 job.total_paragraphs = total
                 await db.commit()
 
+            voice_config_hash = None
+
             try:
-                paragraph_count, total_bytes = await generate_chapter_audio(
-                    html_content, voice_short_name, output_dir, on_progress
-                )
+                if audio_type == "gendered":
+                    from backend.services.dialogue_service import (
+                        compute_voice_config_hash,
+                        get_chapter_attributions,
+                        get_voice_config,
+                        process_chapter_dialogue,
+                    )
+                    from backend.tts.edge_tts_engine import generate_gendered_chapter_audio
+
+                    nlp_result = await process_chapter_dialogue(db, chapter_id)
+
+                    if nlp_result["status"] == "failed":
+                        job.status = "failed"
+                        job.status_message = f"Dialogue processing failed: {nlp_result.get('error', 'Unknown error')}"
+                        job.completed_at = utcnow()
+                        await db.commit()
+                        return
+
+                    attributions = await get_chapter_attributions(db, chapter_id)
+                    config = await get_voice_config(db, fic_id)
+                    voice_config_hash = compute_voice_config_hash(config)
+
+                    voice_map = {
+                        "narrator": config["narrator_voice"],
+                        "male": config["male_voice"],
+                        "female": config["female_voice"],
+                        "unknown": config.get("unknown_voice") or config["narrator_voice"],
+                    }
+
+                    paragraph_count, total_bytes = await generate_gendered_chapter_audio(
+                        html_content, attributions, voice_map, output_dir, on_progress
+                    )
+                    
+                else:
+                    paragraph_count, total_bytes = await generate_chapter_audio(
+                        html_content, voice_short_name, output_dir, on_progress
+                    )
 
             except Exception as e:
                 job.status = "failed"
@@ -194,6 +240,7 @@ async def run_audio_generation(
                 file_size_bytes=total_bytes,
                 directory_path=output_dir,
                 is_favourite_fic=is_fav,
+                voice_config_hash=voice_config_hash,
             )
             db.add(cache)
 
@@ -434,7 +481,9 @@ async def get_audio_storage_usage(db: AsyncSession) -> dict:
     )
     total_bytes = total_result.scalar()
 
-    count_result = await db.execute(select(func.count(AudioCache.id)))
+    count_result = await db.execute(
+        select(func.count(func.distinct(AudioCache.chapter_id)))
+    )
     cached_chapters = count_result.scalar()
 
     config = await _get_audio_config(db)
@@ -547,7 +596,8 @@ async def get_cached_fics_summary(db: AsyncSession) -> list[dict]:
     result = await db.execute(
         select(
             AudioCache.fic_id,
-            func.count(AudioCache.id).label("chapter_count"),
+            func.count(func.distinct(AudioCache.chapter_id)).label("chapter_count"),
+            func.count(AudioCache.id).label("entry_count"),
             func.sum(AudioCache.file_size_bytes).label("total_bytes"),
         ).group_by(AudioCache.fic_id)
     )
@@ -558,10 +608,20 @@ async def get_cached_fics_summary(db: AsyncSession) -> list[dict]:
     for row in rows:
         fic_result = await db.execute(select(Fic).where(Fic.id == row.fic_id))
         fic = fic_result.scalar_one_or_none()
+
+        types_result = await db.execute(
+            select(AudioCache.audio_type, func.count(AudioCache.id))
+            .where(AudioCache.fic_id == row.fic_id)
+            .group_by(AudioCache.audio_type)
+        )
+        audio_types = {t[0]: t[1] for t in types_result.all()}
+
         summaries.append({
             "fic_id": row.fic_id,
             "fic_title": fic.title if fic else f"Fic #{row.fic_id}",
             "chapter_count": row.chapter_count,
+            "entry_count": row.entry_count,
+            "audio_types": audio_types,
             "total_bytes": row.total_bytes or 0,
         })
 

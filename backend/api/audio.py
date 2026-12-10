@@ -25,6 +25,13 @@ class StorageConfigUpdate(BaseModel):
     favourite_retention_permanent: bool | None = None
 
 
+class VoiceConfigUpdate(BaseModel):
+    narrator_voice: str | None = None
+    male_voice: str | None = None
+    female_voice: str | None = None
+    unknown_voice: str | None = None
+
+
 @router.get("/voices")
 async def get_voices(
     locale: str | None = None,
@@ -222,3 +229,64 @@ async def get_cache_summary(
     from backend.services.audio_service import get_cached_fics_summary
 
     return await get_cached_fics_summary(db)
+
+
+@router.get("/voice-config")
+async def get_global_voice_config(
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.dialogue_service import get_voice_config
+
+    return await get_voice_config(db)
+
+
+@router.get("/voice-config/{fic_id}")
+async def get_fic_voice_config(
+    fic_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.dialogue_service import get_voice_config
+
+    return await get_voice_config(db, fic_id)
+
+
+@router.patch("/voice-config")
+async def update_global_voice_config(
+    body: VoiceConfigUpdate,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.dialogue_service import update_voice_config
+
+    result = await update_voice_config(
+        db,
+        narrator_voice=body.narrator_voice,
+        male_voice=body.male_voice,
+        female_voice=body.female_voice,
+        unknown_voice=body.unknown_voice,
+    )
+    await db.commit()
+    return result
+
+
+@router.patch("/voice-config/{fic_id}")
+async def update_fic_voice_config(
+    fic_id: int,
+    body: VoiceConfigUpdate,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.dialogue_service import update_voice_config
+
+    result = await update_voice_config(
+        db,
+        fic_id=fic_id,
+        narrator_voice=body.narrator_voice,
+        male_voice=body.male_voice,
+        female_voice=body.female_voice,
+        unknown_voice=body.unknown_voice,
+    )
+    await db.commit()
+    return result

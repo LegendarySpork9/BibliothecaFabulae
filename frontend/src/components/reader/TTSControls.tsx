@@ -1,11 +1,14 @@
 import {
   Globe,
   Headphones,
+  List,
   Pause,
   Play,
+  Settings,
   SkipBack,
   SkipForward,
   Square,
+  Users,
   X,
 } from "lucide-react";
 
@@ -20,9 +23,12 @@ interface TTSControlsProps {
   onRateChange: (rate: number) => void;
   onClose: () => void;
   mode?: "browser" | "server";
+  audioType?: "basic" | "gendered";
   edgeVoice?: string;
   onEdgeVoiceChange?: (shortName: string) => void;
   onSwitchMode?: () => void;
+  onOpenAttributions?: () => void;
+  onOpenVoiceConfig?: () => void;
 }
 
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -48,11 +54,15 @@ export function TTSControls({
   onRateChange,
   onClose,
   mode = "browser",
+  audioType = "basic",
   edgeVoice,
   onEdgeVoiceChange,
   onSwitchMode,
+  onOpenAttributions,
+  onOpenVoiceConfig,
 }: TTSControlsProps) {
   const voiceGroups = groupVoicesByLang(tts.availableVoices);
+  const isGendered = mode === "server" && audioType === "gendered";
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-gray-800/95 backdrop-blur border border-gray-700 rounded-full px-4 py-2 shadow-lg">
@@ -60,10 +70,18 @@ export function TTSControls({
         <button
           onClick={onSwitchMode}
           className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-700 transition-colors"
-          title={mode === "browser" ? "Browser TTS" : "Server TTS"}
+          title={
+            mode === "browser"
+              ? "Browser TTS"
+              : isGendered
+                ? "Gendered TTS"
+                : "Server TTS"
+          }
         >
           {mode === "browser" ? (
             <Globe className="h-4 w-4" />
+          ) : isGendered ? (
+            <Users className="h-4 w-4 text-purple-400" />
           ) : (
             <Headphones className="h-4 w-4" />
           )}
@@ -114,7 +132,9 @@ export function TTSControls({
 
       <div className="w-px h-6 bg-gray-600 mx-1" />
 
-      {mode === "server" && edgeVoice && onEdgeVoiceChange ? (
+      {isGendered ? (
+        <span className="text-xs text-purple-300 px-2">Gendered</span>
+      ) : mode === "server" && edgeVoice && onEdgeVoiceChange ? (
         <VoiceSelector
           value={edgeVoice}
           onChange={onEdgeVoiceChange}
@@ -152,6 +172,32 @@ export function TTSControls({
           </option>
         ))}
       </select>
+
+      {isGendered && (
+        <>
+          <div className="w-px h-6 bg-gray-600 mx-1" />
+
+          {onOpenVoiceConfig && (
+            <button
+              onClick={onOpenVoiceConfig}
+              className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-700 transition-colors"
+              title="Voice configuration"
+            >
+              <Settings className="h-4 w-4" />
+            </button>
+          )}
+
+          {onOpenAttributions && (
+            <button
+              onClick={onOpenAttributions}
+              className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-700 transition-colors"
+              title="Dialogue attributions"
+            >
+              <List className="h-4 w-4" />
+            </button>
+          )}
+        </>
+      )}
 
       <div className="w-px h-6 bg-gray-600 mx-1" />
 

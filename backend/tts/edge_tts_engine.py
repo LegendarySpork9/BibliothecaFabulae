@@ -188,5 +188,65 @@ async def generate_chapter_audio(
     return total, total_bytes
 
 
+async def generate_gendered_chapter_audio(
+    chapter_html: str,
+    attributions: list[dict],
+    voice_config: dict,
+    output_dir: str,
+    on_progress: Callable[[int, int], Awaitable[None]] | None = None,
+) -> tuple[int, int]:
+    paragraphs = extract_paragraph_texts(chapter_html)
+    total = len(paragraphs)
+
+    if total == 0:
+        return 0, 0
+
+    os.makedirs(output_dir, exist_ok=True)
+    total_bytes = 0
+
+    attr_map = {a["paragraph_index"]: a["segment_type"] for a in attributions}
+
+    voice_lookup = {
+        "narration": voice_config["narrator"],
+        "male_dialogue": voice_config["male"],
+        "female_dialogue": voice_config["female"],
+        "unknown_dialogue": voice_config.get("unknown") or voice_config["narrator"],
+    }
+
+    default_voice = voice_config["narrator"]
+
+    try:
+        pause_file = await _get_pause_file(default_voice, os.path.dirname(output_dir))
+
+    except Exception:
+        logger.warning("Failed to generate pause file")
+        pause_file = None
+
+    for idx, text in enumerate(paragraphs):
+        output_path = os.path.join(output_dir, f"p{idx:04d}.mp3")
+
+        if is_separator(text):
+            if pause_file and os.path.exists(pause_file):
+                shutil.copy2(pause_file, output_path)
+                total_bytes += os.path.getsize(output_path)
+
+            else:
+                size = await generate_paragraph_audio(
+                    "Scene break.", default_voice, output_path
+                )
+                total_bytes += size
+
+        else:
+            segment_type = attr_map.get(idx, "narration")
+            voice = voice_lookup.get(segment_type, default_voice)
+            size = await generate_paragraph_audio(text, voice, output_path)
+            total_bytes += size
+
+        if on_progress:
+            await on_progress(idx + 1, total)
+
+    return total, total_bytes
+
+
 async def generate_preview(voice: str, output_path: str) -> int:
     return await generate_paragraph_audio(PREVIEW_TEXT, voice, output_path)
