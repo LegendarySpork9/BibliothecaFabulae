@@ -359,7 +359,7 @@ async def get_fic(db: AsyncSession, fic_id: int) -> dict:
         "authors": [{"id": a.id, "name": a.name} for a in authors],
         "fandoms": [{"id": f.id, "name": f.name} for f in fandoms],
         "relationships": [{"id": r.id, "name": r.name} for r in relationships],
-        "characters": [{"id": c.id, "name": c.name} for c in characters],
+        "characters": [{"id": c.id, "name": c.name, "gender": c.gender} for c in characters],
         "tags": [{"id": t.id, "name": t.name, "tag_type": t.tag_type} for t in tags],
         "collections": [
             {

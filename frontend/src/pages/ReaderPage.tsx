@@ -13,6 +13,7 @@ import { useQuery } from "@tanstack/react-query";
 import { clearReadingPosition, getChapterContent, getFic, getReadingPosition, saveReadingPosition } from "../api/fics";
 import { getChapterAudioCache } from "../api/audio";
 import { AudioGenerationBar } from "../components/reader/AudioGenerationBar";
+import { DialogueAttributionPanel } from "../components/reader/DialogueAttributionPanel";
 import { TTSControls } from "../components/reader/TTSControls";
 import { TTSModeModal } from "../components/reader/TTSModeModal";
 import { useReadingPosition } from "../hooks/useReadingPosition";
@@ -114,14 +115,30 @@ export function ReaderPage() {
   );
   const [showTtsModeModal, setShowTtsModeModal] = useState(false);
   const [isCached, setIsCached] = useState(false);
+  const [isGenderedCached, setIsGenderedCached] = useState(false);
+  const [showAttributionPanel, setShowAttributionPanel] = useState(false);
 
   useEffect(() => {
     if (!currentChapter) return;
     setIsCached(false);
-    getChapterAudioCache(Number(ficId), currentChapter.id)
+    setIsGenderedCached(false);
+    getChapterAudioCache(Number(ficId), currentChapter.id, "basic")
       .then((cache) => setIsCached(cache.cached))
       .catch(() => setIsCached(false));
+    getChapterAudioCache(Number(ficId), currentChapter.id, "gendered")
+      .then((cache) => setIsGenderedCached(cache.cached))
+      .catch(() => setIsGenderedCached(false));
   }, [ficId, currentChapter?.id]);
+
+  useEffect(() => {
+    if (!showTtsModeModal || !currentChapter) return;
+    getChapterAudioCache(Number(ficId), currentChapter.id, "basic")
+      .then((cache) => setIsCached(cache.cached))
+      .catch(() => setIsCached(false));
+    getChapterAudioCache(Number(ficId), currentChapter.id, "gendered")
+      .then((cache) => setIsGenderedCached(cache.cached))
+      .catch(() => setIsGenderedCached(false));
+  }, [showTtsModeModal, ficId, currentChapter?.id]);
 
   const handleChapterAdvance = useCallback(() => {
     setCurrentChapterIdx((prev) => {
@@ -166,6 +183,7 @@ export function ReaderPage() {
     totalChapters: fic?.chapters.length ?? 0,
     voiceShortName: settings.ttsEdgeVoice,
     rate: settings.ttsRate,
+    audioType: settings.ttsAudioType,
     onChapterAdvance: handleChapterAdvance,
     onParagraphChange: handleParagraphChange,
   });
@@ -256,7 +274,8 @@ export function ReaderPage() {
       if (ttsMode === "browser") {
         browserTts.play(resumeFrom);
       } else if (ttsMode === "server") {
-        if (serverTts.generationStatus === "ready") {
+        const cached = settings.ttsAudioType === "gendered" ? isGenderedCached : isCached;
+        if (cached) {
           serverTts.play(resumeFrom);
         } else {
           serverTts.generateAudio();
@@ -265,7 +284,7 @@ export function ReaderPage() {
     } else {
       setShowTtsModeModal(true);
     }
-  }, [ttsActive, ttsMode, activeTts, browserTts, serverTts, getSavedParagraph]);
+  }, [ttsActive, ttsMode, activeTts, browserTts, serverTts, getSavedParagraph, settings.ttsAudioType, isCached, isGenderedCached]);
 
   const handleSelectBrowser = useCallback(() => {
     setTtsMode("browser");
@@ -284,13 +303,40 @@ export function ReaderPage() {
         updateSetting("ttsMode", "server");
       }
 
-      if (serverTts.generationStatus === "ready") {
+      if (isCached) {
         serverTts.play(getSavedParagraph());
       } else {
         serverTts.generateAudio();
       }
     },
-    [serverTts, updateSetting],
+    [serverTts, updateSetting, isCached, getSavedParagraph],
+  );
+
+  const handleSelectGendered = useCallback(
+    async (remember: boolean) => {
+      updateSetting("ttsAudioType", "gendered");
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) {
+        updateSetting("ttsMode", "server");
+      }
+
+      const { updateVoiceConfig } = await import("../api/dialogue");
+      await updateVoiceConfig({
+        narrator_voice: settings.ttsGenderedNarrator,
+        male_voice: settings.ttsGenderedMale,
+        female_voice: settings.ttsGenderedFemale,
+      }).catch(() => {});
+
+      if (isGenderedCached) {
+        serverTts.play(getSavedParagraph());
+      } else {
+        serverTts.generateAudio();
+      }
+    },
+    [serverTts, updateSetting, getSavedParagraph, isGenderedCached, settings.ttsGenderedNarrator, settings.ttsGenderedMale, settings.ttsGenderedFemale],
   );
 
   useEffect(() => {
@@ -579,6 +625,7 @@ export function ReaderPage() {
             setTtsActive(false);
           }}
           mode={ttsMode ?? "browser"}
+          audioType={settings.ttsAudioType}
           edgeVoice={settings.ttsEdgeVoice}
           onEdgeVoiceChange={(v) => updateSetting("ttsEdgeVoice", v)}
           onSwitchMode={() => {
@@ -588,17 +635,47 @@ export function ReaderPage() {
             updateSetting("ttsMode", null);
             setShowTtsModeModal(true);
           }}
+          onOpenAttributions={() => setShowAttributionPanel(true)}
         />
       )}
 
       {showTtsModeModal && (
         <TTSModeModal
           isCached={isCached}
+          isGenderedCached={isGenderedCached}
           edgeVoice={settings.ttsEdgeVoice}
           onEdgeVoiceChange={(v) => updateSetting("ttsEdgeVoice", v)}
           onSelectBrowser={handleSelectBrowser}
-          onSelectServer={handleSelectServer}
+          onSelectServer={(remember) => {
+            updateSetting("ttsAudioType", "basic");
+            handleSelectServer(remember);
+          }}
+          onSelectGendered={handleSelectGendered}
           onClose={() => setShowTtsModeModal(false)}
+          genderedNarrator={settings.ttsGenderedNarrator}
+          genderedMale={settings.ttsGenderedMale}
+          genderedFemale={settings.ttsGenderedFemale}
+          onGenderedNarratorChange={(v) => updateSetting("ttsGenderedNarrator", v)}
+          onGenderedMaleChange={(v) => updateSetting("ttsGenderedMale", v)}
+          onGenderedFemaleChange={(v) => updateSetting("ttsGenderedFemale", v)}
+        />
+      )}
+
+      {showAttributionPanel && currentChapter && (
+        <DialogueAttributionPanel
+          chapterId={currentChapter.id}
+          chapterTitle={currentChapter.title}
+          paragraphs={
+            contentRef.current
+              ? Array.from(contentRef.current.querySelectorAll("p")).map(
+                  (p) => p.textContent?.trim() ?? "",
+                )
+              : []
+          }
+          onClose={() => setShowAttributionPanel(false)}
+          onAttributionsChanged={() => {
+            setIsGenderedCached(false);
+          }}
         />
       )}
     </div>

@@ -270,7 +270,10 @@ export function AudioSettingsPage() {
                   </span>
                   <span className="text-xs text-gray-500 ml-2">
                     {item.chapter_count} chapter
-                    {item.chapter_count !== 1 ? "s" : ""} ·{" "}
+                    {item.chapter_count !== 1 ? "s" : ""}
+                    {item.audio_types && Object.keys(item.audio_types).length > 1
+                      ? ` (${Object.entries(item.audio_types).map(([t, c]) => `${c} ${t}`).join(", ")})`
+                      : ""} ·{" "}
                     {formatBytes(item.total_bytes)}
                   </span>
                 </div>

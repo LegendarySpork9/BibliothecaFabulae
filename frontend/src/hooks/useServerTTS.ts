@@ -18,6 +18,7 @@ export interface UseServerTTSOptions {
   totalChapters: number;
   voiceShortName: string;
   rate: number;
+  audioType?: "basic" | "gendered";
   onChapterAdvance: () => void;
   onParagraphChange: (idx: number) => void;
 }
@@ -44,6 +45,7 @@ export function useServerTTS({
   totalChapters,
   voiceShortName,
   rate,
+  audioType = "basic",
   onChapterAdvance,
   onParagraphChange,
 }: UseServerTTSOptions): UseServerTTSReturn {
@@ -84,6 +86,8 @@ export function useServerTTS({
   chapterIdRef.current = chapterId;
   const voiceRef = useRef(voiceShortName);
   voiceRef.current = voiceShortName;
+  const audioTypeRef = useRef(audioType);
+  audioTypeRef.current = audioType;
   const nextChapterIdRef = useRef(nextChapterId);
   nextChapterIdRef.current = nextChapterId;
 
@@ -123,9 +127,10 @@ export function useServerTTS({
     if (!chapterId) return false;
 
     try {
-      const cache = await getChapterAudioCache(ficId, chapterId);
+      const currentAudioType = audioTypeRef.current;
+      const cache = await getChapterAudioCache(ficId, chapterId, currentAudioType);
 
-      if (cache.cached && cache.voice_short_name === voiceShortName) {
+      if (cache.cached && (currentAudioType === "gendered" || cache.voice_short_name === voiceShortName)) {
         paragraphCountRef.current = cache.paragraph_count ?? 0;
         setGenerationStatus("ready");
         return true;
@@ -135,7 +140,7 @@ export function useServerTTS({
     }
 
     return false;
-  }, [ficId, chapterId, voiceShortName]);
+  }, [ficId, chapterId, voiceShortName, audioType]);
 
   useEffect(() => {
     setGenerationStatus("idle");
@@ -188,6 +193,7 @@ export function useServerTTS({
           ficIdRef.current,
           chapterIdRef.current,
           paragraphIndex,
+          audioTypeRef.current,
         );
         const url = URL.createObjectURL(blob);
         blobCache.current.set(key, url);
@@ -223,6 +229,7 @@ export function useServerTTS({
       fic_id: ficIdRef.current,
       chapter_id: nextId,
       voice_short_name: voiceRef.current,
+      audio_type: audioTypeRef.current,
     }).catch(() => {});
   }, []);
 
@@ -344,6 +351,7 @@ export function useServerTTS({
         fic_id: ficId,
         chapter_id: chapterId,
         voice_short_name: voiceShortName,
+        audio_type: audioTypeRef.current,
       });
 
       if (result.status === "cached") {
@@ -357,7 +365,7 @@ export function useServerTTS({
       setGenerationStatus("error");
       setErrorMessage("Failed to start audio generation");
     }
-  }, [ficId, chapterId, voiceShortName]);
+  }, [ficId, chapterId, voiceShortName, audioType]);
 
   const play = useCallback(
     (fromParagraph?: number) => {

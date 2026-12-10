@@ -4,6 +4,14 @@ import { useQuery } from "@tanstack/react-query";
 import { getVoices, previewVoice } from "../../api/audio";
 import type { EdgeTTSVoice } from "../../types";
 
+function Pulse({ className = "" }: { className?: string }) {
+  return (
+    <div
+      className={`rounded bg-gray-200 dark:bg-gray-700 animate-pulse ${className}`}
+    />
+  );
+}
+
 interface VoiceSelectorProps {
   value: string;
   onChange: (shortName: string) => void;
@@ -29,7 +37,7 @@ export function VoiceSelector({ value, onChange, compact }: VoiceSelectorProps) 
   const [loadingPreview, setLoadingPreview] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
-  const { data: voices = [] } = useQuery({
+  const { data: voices = [], isLoading } = useQuery({
     queryKey: ["edge-tts-voices"],
     queryFn: () => getVoices(),
     staleTime: Infinity,
@@ -79,11 +87,15 @@ export function VoiceSelector({ value, onChange, compact }: VoiceSelectorProps) 
   }, [previewingVoice, loadingPreview]);
 
   if (compact) {
+    if (isLoading) {
+      return <Pulse className="h-6 w-full" />;
+    }
+
     return (
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="bg-gray-700 text-gray-200 text-xs rounded-lg border border-gray-600 px-2 py-1 max-w-[200px] focus:outline-none focus:border-indigo-500"
+        className="bg-gray-700 text-gray-200 text-xs rounded-lg border border-gray-600 px-2 py-1 w-full focus:outline-none focus:border-indigo-500"
       >
         {Array.from(groups.entries()).map(([locale, localeVoices]) => (
           <optgroup key={locale} label={locale}>
@@ -95,6 +107,22 @@ export function VoiceSelector({ value, onChange, compact }: VoiceSelectorProps) 
           </optgroup>
         ))}
       </select>
+    );
+  }
+
+  if (isLoading) {
+    return (
+      <div className="space-y-2">
+        <Pulse className="h-9 w-full" />
+        <div className="space-y-1">
+          <Pulse className="h-4 w-20" />
+          <Pulse className="h-8 w-full" />
+          <Pulse className="h-8 w-full" />
+          <Pulse className="h-4 w-16" />
+          <Pulse className="h-8 w-full" />
+          <Pulse className="h-8 w-full" />
+        </div>
+      </div>
     );
   }
 

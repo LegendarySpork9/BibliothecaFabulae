@@ -53,6 +53,7 @@ class AudioCache(Base):
     file_size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     directory_path: Mapped[str] = mapped_column(Text, nullable=False)
     is_favourite_fic: Mapped[bool] = mapped_column(Boolean, default=False)
+    voice_config_hash: Mapped[str | None] = mapped_column(String(64))
     last_listened: Mapped[datetime | None] = mapped_column(DateTime)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now()

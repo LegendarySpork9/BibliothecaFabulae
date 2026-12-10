@@ -29,7 +29,7 @@ export interface Fic extends FicSummary {
   date_last_synced: string | null;
   fandoms: { id: number; name: string }[];
   relationships: { id: number; name: string }[];
-  characters: { id: number; name: string }[];
+  characters: { id: number; name: string; gender: string | null }[];
   tags: { id: number; name: string; tag_type: string }[];
   collections: {
     id: number;

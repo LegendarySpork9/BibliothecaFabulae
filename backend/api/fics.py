@@ -727,3 +727,30 @@ async def read_chapter_version(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
         )
+
+
+class CharacterGenderUpdate(BaseModel):
+    gender: str | None = None
+
+
+@router.patch("/characters/{character_id}")
+async def update_character_gender(
+    character_id: int,
+    body: CharacterGenderUpdate,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.models.character import Character
+
+    result = await db.execute(
+        select(Character).where(Character.id == character_id)
+    )
+    character = result.scalar_one_or_none()
+
+    if character is None:
+        raise HTTPException(status_code=404, detail="Character not found")
+
+    character.gender = body.gender
+    await db.commit()
+
+    return {"id": character.id, "name": character.name, "gender": character.gender}
