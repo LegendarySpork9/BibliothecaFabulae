@@ -1,6 +1,6 @@
-import type { Notification, NotificationPreference } from "../types";
-
 import client from "./client";
+
+import type { Notification, NotificationPreference } from "../types";
 
 interface NotificationsResponse {
   items: Notification[];

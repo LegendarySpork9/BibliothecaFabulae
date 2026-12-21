@@ -19,4 +19,11 @@ lxml>=5.0.0
 weasyprint>=62.0
 edge-tts>=6.1.0
 httpx==0.28.1
+soundfile>=0.12.0
+pydub>=0.25.1
+fsb5>=1.0
+vpk>=1.4.0
+UnityPy>=1.10.0
+bethesda-structs>=0.1.0
+repak>=0.2.0
 setuptools<70

@@ -1,3 +1,4 @@
+# Load libraries
 import hashlib
 import logging
 import os
@@ -15,6 +16,7 @@ logger = logging.getLogger(__name__)
 _processing_chapter_ids: set[int] = set()
 
 
+# Runs NLP dialogue detection on a chapter and stores attributions
 async def process_chapter_dialogue(
     db: AsyncSession,
     chapter_id: int,
@@ -83,8 +85,9 @@ async def process_chapter_dialogue(
             chars = char_result.scalars().all()
             characters = [{"id": c.id, "name": c.name, "gender": c.gender} for c in chars]
 
-        from backend.tts.dialogue_detector import get_detector
+        from backend.tts.dialogue_detector import get_detector, load_speaker_aliases
 
+        load_speaker_aliases()
         detector = get_detector()
         engine_name = type(detector).__name__.replace("Detector", "").lower()
         attributions = await detector.detect(paragraphs, characters)
@@ -117,6 +120,19 @@ async def process_chapter_dialogue(
                 )
             )
 
+        if force and manual_edits:
+            char_map = {c["id"]: c for c in characters}
+
+            for row in manual_edits.values():
+                if row.character_id and row.character_id in char_map:
+                    gender = (char_map[row.character_id].get("gender") or "").lower()
+
+                    if gender == "male" and row.segment_type != "narration":
+                        row.segment_type = "male_dialogue"
+                        
+                    elif gender == "female" and row.segment_type != "narration":
+                        row.segment_type = "female_dialogue"
+
         for attr in attributions:
             if force and attr.paragraph_index in manual_edits:
                 continue
@@ -144,6 +160,13 @@ async def process_chapter_dialogue(
 
         dialogue_count = sum(1 for a in attributions if a.segment_type != "narration")
 
+        from backend.services.system_log_service import create_log
+        await create_log(
+            db, "success", "dialogue",
+            f"Dialogue processing complete: chapter={chapter_id}, {len(attributions)} paragraphs, {dialogue_count} dialogue",
+        )
+        await db.commit()
+
         return {
             "status": "complete",
             "chapter_id": chapter_id,
@@ -155,6 +178,8 @@ async def process_chapter_dialogue(
         logger.exception("Dialogue processing failed for chapter %d", chapter_id)
         status_row.status = "failed"
         status_row.error_message = str(e)[:500]
+        from backend.services.system_log_service import create_log
+        await create_log(db, "error", "dialogue", f"Dialogue processing failed: chapter={chapter_id}: {str(e)[:200]}")
         await db.commit()
         return {"status": "failed", "chapter_id": chapter_id, "error": str(e)[:500]}
 
@@ -162,6 +187,7 @@ async def process_chapter_dialogue(
         _processing_chapter_ids.discard(chapter_id)
 
 
+# Processes dialogue attribution for all chapters in a fic
 async def process_fic_dialogue(
     db: AsyncSession,
     fic_id: int,
@@ -186,6 +212,7 @@ async def process_fic_dialogue(
     }
 
 
+# Returns all dialogue attributions for a chapter
 async def get_chapter_attributions(
     db: AsyncSession,
     chapter_id: int,
@@ -209,6 +236,7 @@ async def get_chapter_attributions(
     ]
 
 
+# Updates or creates a manual attribution override for a paragraph
 async def update_paragraph_attribution(
     db: AsyncSession,
     chapter_id: int,
@@ -253,6 +281,7 @@ async def update_paragraph_attribution(
     }
 
 
+# Applies multiple attribution updates to a chapter in one batch
 async def bulk_update_attributions(
     db: AsyncSession,
     chapter_id: int,
@@ -275,6 +304,7 @@ async def bulk_update_attributions(
     return {"updated": updated}
 
 
+# Returns the NLP processing status for a chapter
 async def get_chapter_nlp_status(
     db: AsyncSession,
     chapter_id: int,
@@ -296,6 +326,7 @@ async def get_chapter_nlp_status(
     }
 
 
+# Returns the gendered voice configuration for a fic or the global default
 async def get_voice_config(
     db: AsyncSession,
     fic_id: int | None = None,
@@ -326,6 +357,7 @@ async def get_voice_config(
     return _voice_config_to_dict(config)
 
 
+# Updates the gendered voice configuration for a fic or the global default
 async def update_voice_config(
     db: AsyncSession,
     fic_id: int | None = None,
@@ -376,11 +408,28 @@ async def update_voice_config(
     return _voice_config_to_dict(config)
 
 
+# Computes a hash of the gendered voice config for cache invalidation
 def compute_voice_config_hash(config: dict) -> str:
     parts = f"{config['narrator_voice']}|{config['male_voice']}|{config['female_voice']}"
     return hashlib.sha256(parts.encode()).hexdigest()
 
 
+# Computes a hash of voice config plus character assignments for cache invalidation
+async def compute_character_voice_config_hash(db: AsyncSession, fic_id: int) -> str:
+    config = await get_voice_config(db, fic_id)
+    parts = f"{config['narrator_voice']}|{config['male_voice']}|{config['female_voice']}"
+
+    from backend.services.voice_profile_service import get_character_voice_assignments
+    assignments = await get_character_voice_assignments(db, fic_id=fic_id)
+
+    for a in sorted(assignments, key=lambda x: x["character_id"]):
+        if a["voice_profile_id"]:
+            parts += f"|{a['character_id']}:{a['voice_profile_id']}"
+
+    return hashlib.sha256(parts.encode()).hexdigest()
+
+
+# Converts a gendered voice config to a serialisable dictionary
 def _voice_config_to_dict(config: GenderedVoiceConfig) -> dict:
     return {
         "fic_id": config.fic_id,

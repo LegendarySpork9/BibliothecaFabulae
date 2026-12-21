@@ -27,6 +27,11 @@ from backend.api.saved_filters import router as saved_filters_router
 from backend.api.system_logs import router as system_logs_router
 from backend.api.audio import router as audio_router
 from backend.api.dialogue import router as dialogue_router
+from backend.api.gpu import router as gpu_router
+from backend.api.voice_profiles import router as voice_profiles_router
+from backend.api.demucs import router as demucs_router
+from backend.api.game_voices import router as game_voices_router
+from backend.api.pronunciation import router as pronunciation_router
 from backend.core.config import settings, validate_secrets
 from backend.core.database import init_db
 from backend.core.logging_config import setup_logging
@@ -75,6 +80,7 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 _ALLOWED_ORIGINS = {urlparse(o).netloc or urlparse(o).path for o in settings.CORS_ORIGINS}
 
 
+# Blocks cross-origin state-changing API requests not from allowed origins
 @app.middleware("http")
 async def csrf_origin_check(request: Request, call_next) -> Response:
     if (
@@ -100,6 +106,7 @@ async def csrf_origin_check(request: Request, call_next) -> Response:
     return await call_next(request)
 
 
+# Adds standard security response headers to every HTTP response
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next) -> Response:
     response = await call_next(request)
@@ -131,6 +138,11 @@ app.include_router(bulk_router)
 app.include_router(system_logs_router)
 app.include_router(audio_router)
 app.include_router(dialogue_router)
+app.include_router(gpu_router)
+app.include_router(voice_profiles_router)
+app.include_router(demucs_router)
+app.include_router(game_voices_router)
+app.include_router(pronunciation_router)
 
 # SPA static file serving
 frontend_build = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+
 import {
   getAudioFileBlob,
   getChapterAudioCache,
   getJobStatus,
   startGeneration,
 } from "../api/audio";
+
 import type { UseTTSReturn } from "./useTTS";
 
 export interface UseServerTTSOptions {
@@ -18,17 +20,17 @@ export interface UseServerTTSOptions {
   totalChapters: number;
   voiceShortName: string;
   rate: number;
-  audioType?: "basic" | "gendered";
+  audioType?: "basic" | "gendered" | "character";
   onChapterAdvance: () => void;
   onParagraphChange: (idx: number) => void;
 }
 
-export type GenerationStatus = "idle" | "generating" | "ready" | "error";
+export type GenerationStatus = "idle" | "generating" | "ready" | "error" | "queued_gpu";
 
 export interface UseServerTTSReturn extends UseTTSReturn {
   generationStatus: GenerationStatus;
   generationProgress: { completed: number; total: number } | null;
-  generateAudio: () => void;
+  generateAudio: (overrideAudioType?: "basic" | "gendered" | "character") => void;
   errorMessage: string | null;
 }
 
@@ -105,7 +107,13 @@ export function useServerTTS({
         );
       }
 
+      if (job.status === "queued_gpu") {
+        setGenerationStatus("queued_gpu");
+        setErrorMessage(job.status_message || "Waiting for GPU machine...");
+      }
+
       if (job.status === "complete") {
+        revokeBlobUrls();
         setGenerationStatus("ready");
         setActiveJobId(null);
         paragraphCountRef.current = job.total_paragraphs ?? 0;
@@ -183,7 +191,7 @@ export function useServerTTS({
     async (paragraphIndex: number): Promise<string | null> => {
       if (!chapterIdRef.current) return null;
 
-      const key = `${ficIdRef.current}-${chapterIdRef.current}-${paragraphIndex}`;
+      const key = `${ficIdRef.current}-${chapterIdRef.current}-${audioTypeRef.current}-${paragraphIndex}`;
       const cached = blobCache.current.get(key);
 
       if (cached) return cached;
@@ -339,9 +347,13 @@ export function useServerTTS({
       .forEach((p) => p.classList.remove("tts-speaking"));
   }
 
-  const generateAudio = useCallback(async () => {
+  const generateAudio = useCallback(async (overrideAudioType?: "basic" | "gendered" | "character") => {
     if (!chapterId) return;
 
+    const effectiveType = overrideAudioType || audioTypeRef.current;
+    if (overrideAudioType) audioTypeRef.current = overrideAudioType;
+
+    revokeBlobUrls();
     setGenerationStatus("generating");
     setGenerationProgress(null);
     setErrorMessage(null);
@@ -351,11 +363,11 @@ export function useServerTTS({
         fic_id: ficId,
         chapter_id: chapterId,
         voice_short_name: voiceShortName,
-        audio_type: audioTypeRef.current,
+        audio_type: effectiveType,
       });
 
       if (result.status === "cached") {
-        const cache = await getChapterAudioCache(ficId, chapterId);
+        const cache = await getChapterAudioCache(ficId, chapterId, effectiveType);
         paragraphCountRef.current = cache.paragraph_count ?? 0;
         setGenerationStatus("ready");
       } else if ("job_id" in result) {

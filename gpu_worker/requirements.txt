@@ -1,0 +1,13 @@
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+TTS==0.22.0
+torch>=2.1.0
+torchaudio>=2.1.0
+pydub>=0.25.1
+soundfile>=0.12.0
+transformers>=4.33,<4.45
+numpy<2
+pandas<2
+huggingface-hub>=0.20.0,<1.0
+tokenizers>=0.14.0,<1.0
+safetensors>=0.4.0

@@ -1,0 +1,12 @@
+services:
+  gpu-worker:
+    build: .
+    runtime: nvidia
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - API_KEY=${GPU_API_KEY:-}
+      - COQUI_TOS_AGREED=1
+      - TORCH_FORCE_WEIGHTS_ONLY_LOAD=0
+    ports:
+      - "8001:8001"
+    restart: unless-stopped

@@ -116,18 +116,23 @@ export function ReaderPage() {
   const [showTtsModeModal, setShowTtsModeModal] = useState(false);
   const [isCached, setIsCached] = useState(false);
   const [isGenderedCached, setIsGenderedCached] = useState(false);
+  const [isCharacterCached, setIsCharacterCached] = useState(false);
   const [showAttributionPanel, setShowAttributionPanel] = useState(false);
 
   useEffect(() => {
     if (!currentChapter) return;
     setIsCached(false);
     setIsGenderedCached(false);
+    setIsCharacterCached(false);
     getChapterAudioCache(Number(ficId), currentChapter.id, "basic")
       .then((cache) => setIsCached(cache.cached))
       .catch(() => setIsCached(false));
     getChapterAudioCache(Number(ficId), currentChapter.id, "gendered")
       .then((cache) => setIsGenderedCached(cache.cached))
       .catch(() => setIsGenderedCached(false));
+    getChapterAudioCache(Number(ficId), currentChapter.id, "character")
+      .then((cache) => setIsCharacterCached(cache.cached))
+      .catch(() => setIsCharacterCached(false));
   }, [ficId, currentChapter?.id]);
 
   useEffect(() => {
@@ -138,6 +143,9 @@ export function ReaderPage() {
     getChapterAudioCache(Number(ficId), currentChapter.id, "gendered")
       .then((cache) => setIsGenderedCached(cache.cached))
       .catch(() => setIsGenderedCached(false));
+    getChapterAudioCache(Number(ficId), currentChapter.id, "character")
+      .then((cache) => setIsCharacterCached(cache.cached))
+      .catch(() => setIsCharacterCached(false));
   }, [showTtsModeModal, ficId, currentChapter?.id]);
 
   const handleChapterAdvance = useCallback(() => {
@@ -274,7 +282,7 @@ export function ReaderPage() {
       if (ttsMode === "browser") {
         browserTts.play(resumeFrom);
       } else if (ttsMode === "server") {
-        const cached = settings.ttsAudioType === "gendered" ? isGenderedCached : isCached;
+        const cached = settings.ttsAudioType === "character" ? isCharacterCached : settings.ttsAudioType === "gendered" ? isGenderedCached : isCached;
         if (cached) {
           serverTts.play(resumeFrom);
         } else {
@@ -284,7 +292,7 @@ export function ReaderPage() {
     } else {
       setShowTtsModeModal(true);
     }
-  }, [ttsActive, ttsMode, activeTts, browserTts, serverTts, getSavedParagraph, settings.ttsAudioType, isCached, isGenderedCached]);
+  }, [ttsActive, ttsMode, activeTts, browserTts, serverTts, getSavedParagraph, settings.ttsAudioType, isCached, isGenderedCached, isCharacterCached]);
 
   const handleSelectBrowser = useCallback(() => {
     setTtsMode("browser");
@@ -312,6 +320,26 @@ export function ReaderPage() {
     [serverTts, updateSetting, isCached, getSavedParagraph],
   );
 
+  const handleRegenerateServer = useCallback(
+    async (remember: boolean) => {
+      updateSetting("ttsAudioType", "basic");
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) updateSetting("ttsMode", "server");
+
+      if (currentChapter) {
+        const { deleteChapterAudio } = await import("../api/audio");
+        await deleteChapterAudio(Number(ficId), currentChapter.id, "basic").catch(() => {});
+        setIsCached(false);
+      }
+
+      serverTts.generateAudio("basic");
+    },
+    [serverTts, updateSetting, ficId, currentChapter],
+  );
+
   const handleSelectGendered = useCallback(
     async (remember: boolean) => {
       updateSetting("ttsAudioType", "gendered");
@@ -333,10 +361,79 @@ export function ReaderPage() {
       if (isGenderedCached) {
         serverTts.play(getSavedParagraph());
       } else {
-        serverTts.generateAudio();
+        serverTts.generateAudio("gendered");
       }
     },
     [serverTts, updateSetting, getSavedParagraph, isGenderedCached, settings.ttsGenderedNarrator, settings.ttsGenderedMale, settings.ttsGenderedFemale],
+  );
+
+  const handleRegenerateGendered = useCallback(
+    async (remember: boolean) => {
+      updateSetting("ttsAudioType", "gendered");
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) updateSetting("ttsMode", "server");
+
+      const { updateVoiceConfig } = await import("../api/dialogue");
+      await updateVoiceConfig({
+        narrator_voice: settings.ttsGenderedNarrator,
+        male_voice: settings.ttsGenderedMale,
+        female_voice: settings.ttsGenderedFemale,
+      }).catch(() => {});
+
+      if (currentChapter) {
+        const { deleteChapterAudio } = await import("../api/audio");
+        await deleteChapterAudio(Number(ficId), currentChapter.id, "gendered").catch(() => {});
+        setIsGenderedCached(false);
+      }
+
+      serverTts.generateAudio("gendered");
+    },
+    [serverTts, updateSetting, ficId, currentChapter, settings.ttsGenderedNarrator, settings.ttsGenderedMale, settings.ttsGenderedFemale],
+  );
+
+  const handleSelectCharacter = useCallback(
+    (remember: boolean) => {
+      updateSetting("ttsAudioType", "character");
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) {
+        updateSetting("ttsMode", "server");
+      }
+
+      if (isCharacterCached) {
+        serverTts.play(getSavedParagraph());
+      } else {
+        serverTts.generateAudio("character");
+      }
+    },
+    [serverTts, updateSetting, getSavedParagraph, isCharacterCached],
+  );
+
+  const handleRegenerateCharacter = useCallback(
+    async (remember: boolean) => {
+      updateSetting("ttsAudioType", "character");
+      setTtsMode("server");
+      setShowTtsModeModal(false);
+      setTtsActive(true);
+
+      if (remember) {
+        updateSetting("ttsMode", "server");
+      }
+
+      if (currentChapter) {
+        const { deleteChapterAudio } = await import("../api/audio");
+        await deleteChapterAudio(Number(ficId), currentChapter.id, "character").catch(() => {});
+        setIsCharacterCached(false);
+      }
+
+      serverTts.generateAudio("character");
+    },
+    [serverTts, updateSetting, ficId, currentChapter],
   );
 
   useEffect(() => {
@@ -643,6 +740,7 @@ export function ReaderPage() {
         <TTSModeModal
           isCached={isCached}
           isGenderedCached={isGenderedCached}
+          isCharacterCached={isCharacterCached}
           edgeVoice={settings.ttsEdgeVoice}
           onEdgeVoiceChange={(v) => updateSetting("ttsEdgeVoice", v)}
           onSelectBrowser={handleSelectBrowser}
@@ -650,7 +748,11 @@ export function ReaderPage() {
             updateSetting("ttsAudioType", "basic");
             handleSelectServer(remember);
           }}
+          onRegenerateServer={handleRegenerateServer}
           onSelectGendered={handleSelectGendered}
+          onRegenerateGendered={handleRegenerateGendered}
+          onSelectCharacter={handleSelectCharacter}
+          onRegenerateCharacter={handleRegenerateCharacter}
           onClose={() => setShowTtsModeModal(false)}
           genderedNarrator={settings.ttsGenderedNarrator}
           genderedMale={settings.ttsGenderedMale}
@@ -658,6 +760,8 @@ export function ReaderPage() {
           onGenderedNarratorChange={(v) => updateSetting("ttsGenderedNarrator", v)}
           onGenderedMaleChange={(v) => updateSetting("ttsGenderedMale", v)}
           onGenderedFemaleChange={(v) => updateSetting("ttsGenderedFemale", v)}
+          ficId={Number(ficId)}
+          chapterId={currentChapter?.id ?? null}
         />
       )}
 
@@ -665,6 +769,7 @@ export function ReaderPage() {
         <DialogueAttributionPanel
           chapterId={currentChapter.id}
           chapterTitle={currentChapter.title}
+          ficId={Number(ficId)}
           paragraphs={
             contentRef.current
               ? Array.from(contentRef.current.querySelectorAll("p")).map(
@@ -675,6 +780,7 @@ export function ReaderPage() {
           onClose={() => setShowAttributionPanel(false)}
           onAttributionsChanged={() => {
             setIsGenderedCached(false);
+            setIsCharacterCached(false);
           }}
         />
       )}

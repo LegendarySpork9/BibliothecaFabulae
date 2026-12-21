@@ -21,7 +21,6 @@ import { AddToCollectionModal } from "../components/collections/AddToCollectionM
 import { DetailSkeleton } from "../components/ui/LoadingSkeleton";
 import { PrintExportModal } from "../components/fics/PrintExportModal";
 import { TagManageModal } from "../components/fics/TagManageModal";
-
 import { ToastContext } from "../contexts/ToastContext";
 import {
   checkFicUpdate,
@@ -142,41 +141,89 @@ function TagRow({ label, items, color }: { label: string; items: string[]; color
 
 const GENDER_OPTIONS = ["Male", "Female", "Non-binary"] as const;
 
-function CharacterGenderModal({
+function CharacterEditModal({
   character,
   onSave,
   onClose,
 }: {
   character: { id: number; name: string; gender: string | null };
-  onSave: (charId: number, gender: string | null) => void;
+  onSave: (charId: number, gender: string | null, voiceProfileId: number | null) => void;
   onClose: () => void;
 }) {
   const [selected, setSelected] = useState<string>(character.gender ?? "");
+  const [voiceProfileId, setVoiceProfileId] = useState<number | null>(null);
+  const [profiles, setProfiles] = useState<{ id: number; name: string }[]>([]);
+  const [loadedAssignment, setLoadedAssignment] = useState(false);
+
+  useEffect(() => {
+    import("../api/voiceProfiles").then(async (mod) => {
+      mod.listVoiceProfiles().then((p) => setProfiles(p));
+      try {
+        const all = await mod.getAllCharacterVoices();
+        const match = all.find((a) => a.character_id === character.id);
+        if (match?.voice_profile_id) setVoiceProfileId(match.voice_profile_id);
+      } catch { /* no assignment */ }
+      setLoadedAssignment(true);
+    });
+  }, [character.id]);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="bg-gray-800 rounded-xl shadow-xl w-full max-w-xs mx-4 border border-gray-700"
+        className="bg-gray-800 rounded-xl shadow-xl w-full max-w-sm mx-4 border border-gray-700"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-gray-700">
-          <h3 className="text-sm font-semibold text-gray-100">Set Gender</h3>
+          <h3 className="text-sm font-semibold text-gray-100">Edit Character</h3>
           <p className="text-xs text-gray-400 mt-0.5">{character.name}</p>
         </div>
-        <div className="p-4 space-y-2">
-          {[{ value: "", label: "Unknown" }, ...GENDER_OPTIONS.map((g) => ({ value: g, label: g }))].map((opt) => (
-            <button
-              key={opt.value}
-              onClick={() => setSelected(opt.value)}
-              className={`w-full text-left px-3 py-2 text-sm rounded-lg transition-colors ${
-                selected === opt.value
-                  ? "bg-indigo-600 text-white"
-                  : "bg-gray-700 text-gray-300 hover:bg-gray-600"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="p-4 space-y-4">
+          <div>
+            <p className="text-xs font-medium text-gray-400 mb-2">Gender</p>
+            <div className="space-y-1.5">
+              {[{ value: "", label: "Unknown" }, ...GENDER_OPTIONS.map((g) => ({ value: g, label: g }))].map((opt) => (
+                <button
+                  key={opt.value}
+                  onClick={() => setSelected(opt.value)}
+                  className={`w-full text-left px-3 py-2 text-sm rounded-lg transition-colors ${
+                    selected === opt.value
+                      ? "bg-indigo-600 text-white"
+                      : "bg-gray-700 text-gray-300 hover:bg-gray-600"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-xs font-medium text-gray-400 mb-2">Voice Profile</p>
+            {loadedAssignment ? (
+              <>
+                <select
+                  value={voiceProfileId ?? ""}
+                  onChange={(e) => setVoiceProfileId(e.target.value ? Number(e.target.value) : null)}
+                  className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded-lg text-sm text-gray-100 focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                >
+                  <option value="">No voice profile</option>
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                {profiles.length === 0 && (
+                  <p className="text-xs text-gray-500 mt-1">
+                    No profiles yet.{" "}
+                    <Link to="/settings/voices" className="text-indigo-400 hover:text-indigo-300">
+                      Create one
+                    </Link>
+                  </p>
+                )}
+              </>
+            ) : (
+              <div className="w-full h-10 rounded-lg bg-gray-700 animate-pulse" />
+            )}
+          </div>
         </div>
         <div className="px-4 pb-4 flex gap-2">
           <button
@@ -186,7 +233,7 @@ function CharacterGenderModal({
             Cancel
           </button>
           <button
-            onClick={() => onSave(character.id, selected || null)}
+            onClick={() => onSave(character.id, selected || null, voiceProfileId)}
             className="flex-1 px-3 py-2 text-sm rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 transition-colors"
           >
             Save
@@ -203,9 +250,17 @@ function CharacterRow({ characters }: { characters: { id: number; name: string; 
 
   if (characters.length === 0) return null;
 
-  const handleGenderSave = async (charId: number, gender: string | null) => {
+  const handleSave = async (charId: number, gender: string | null, voiceProfileId: number | null) => {
     const { updateCharacterGender } = await import("../api/dialogue");
     await updateCharacterGender(charId, gender);
+
+    const { assignVoiceToCharacter, removeCharacterVoice } = await import("../api/voiceProfiles");
+    if (voiceProfileId) {
+      await assignVoiceToCharacter(charId, voiceProfileId);
+    } else {
+      await removeCharacterVoice(charId).catch(() => {});
+    }
+
     setEditingChar(null);
     queryClient.invalidateQueries({ queryKey: ["fic"] });
   };
@@ -222,7 +277,7 @@ function CharacterRow({ characters }: { characters: { id: number; name: string; 
               key={char.id}
               onClick={() => setEditingChar(char)}
               className="inline-block px-2 py-0.5 text-xs rounded-full cursor-pointer transition-colors bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 hover:bg-blue-200 dark:hover:bg-blue-800/40"
-              title={`${char.name} — ${char.gender ?? "Unknown gender"} (click to change)`}
+              title={`${char.name} — ${char.gender ?? "Unknown gender"} (click to edit)`}
             >
               {char.name}
             </button>
@@ -231,9 +286,9 @@ function CharacterRow({ characters }: { characters: { id: number; name: string; 
       </div>
 
       {editingChar && (
-        <CharacterGenderModal
+        <CharacterEditModal
           character={editingChar}
-          onSave={handleGenderSave}
+          onSave={handleSave}
           onClose={() => setEditingChar(null)}
         />
       )}

@@ -1,7 +1,9 @@
 import { Loader2, Play, Square } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+
 import { getVoices, previewVoice } from "../../api/audio";
+
 import type { EdgeTTSVoice } from "../../types";
 
 function Pulse({ className = "" }: { className?: string }) {

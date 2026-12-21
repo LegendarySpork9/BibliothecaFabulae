@@ -15,7 +15,7 @@ Bibliotheca Fabulae is a self-hosted personal fanfiction archive and reader. It 
 | Component | Technology | Version |
 |---|---|---|
 | Framework | FastAPI | 0.115.6 |
-| Language | Python | 3.12 |
+| Language | Python | 3.11 |
 | ASGI Server | Uvicorn | 0.34.0 |
 | ORM | SQLAlchemy (async) | 2.0.36 |
 | Database | SQLite (WAL mode, FTS5) | - |
@@ -35,6 +35,12 @@ Bibliotheca Fabulae is a self-hosted personal fanfiction archive and reader. It 
 | XML Parser | lxml | 5.0.0+ |
 | PDF Generation | WeasyPrint | 62.0+ |
 | Text-to-Speech | edge-tts | 6.1.0+ |
+| Voice Cloning | Coqui TTS (XTTS v2) | 0.22.0 |
+| Dialogue Attribution | BookNLP | - |
+| Vocal Isolation | Demucs | 4.0.0+ |
+| ML Framework | PyTorch (CPU) | 2.1.0+ |
+| Audio Processing | pydub | 0.25.1+ |
+| Audio I/O | soundfile | 0.12.0+ |
 | Testing | pytest | 8.3.4 |
 | Test Coverage | pytest-cov | 6.0.0 |
 | Async Testing | pytest-asyncio | 0.24.0 |
@@ -73,18 +79,24 @@ BibliothecaFabulae/
 |   |   +-- auth.py                 # Authentication endpoints
 |   |   +-- audio.py                # Audio generation and cache endpoints
 |   |   +-- bulk.py                 # Bulk operations on fics
+|   |   +-- demucs.py               # Demucs vocal isolation endpoints
+|   |   +-- dialogue.py             # Dialogue attribution and character voice assignment endpoints
+|   |   +-- game_voices.py          # Game voice file extraction endpoints
+|   |   +-- gpu.py                  # GPU machine configuration endpoints
 |   |   +-- collections.py          # Collection CRUD endpoints
 |   |   +-- dependencies.py         # Dependency injection (get_current_user)
 |   |   +-- fics.py                 # Fic CRUD, import, reading position, search
 |   |   +-- health.py               # Health check endpoint
 |   |   +-- middleware.py            # Setup guard middleware
 |   |   +-- notifications.py        # Notification CRUD endpoints
+|   |   +-- pronunciation.py        # Pronunciation override CRUD endpoints
 |   |   +-- saved_filters.py        # Saved filter CRUD endpoints
 |   |   +-- settings.py             # Settings, account, and storage endpoints
 |   |   +-- setup.py                # Setup wizard endpoints
 |   |   +-- sources.py              # Source site configuration endpoints
 |   |   +-- system_logs.py          # System log viewing endpoints
 |   |   +-- tags.py                 # Tag CRUD endpoints
+|   |   +-- voice_profiles.py       # Voice profile CRUD and clip management endpoints
 |   +-- cli/                        # CLI utilities
 |   |   +-- rotate_keys.py          # Encryption key rotation
 |   +-- core/                       # Configuration and utilities
@@ -117,6 +129,7 @@ BibliothecaFabulae/
 |   |   +-- download_job.py         # DownloadJob
 |   |   +-- fandom.py               # Fandom and FicFandom
 |   |   +-- fic.py                  # Fic and Chapter
+|   |   +-- gpu_config.py           # GPUMachineConfig and GPUJobQueue
 |   |   +-- notification.py         # Notification and NotificationPreference
 |   |   +-- relationship.py         # Relationship and FicRelationship
 |   |   +-- saved_filter.py         # SavedFilter
@@ -126,6 +139,7 @@ BibliothecaFabulae/
 |   |   +-- system_log.py           # SystemLog
 |   |   +-- tag.py                  # Tag and FicTag
 |   |   +-- user.py                 # User
+|   |   +-- voice_profile.py        # VoiceProfile, VoiceProfileClip, CharacterVoiceAssignment, SpeakerNameAlias, PronunciationOverride
 |   +-- scanner/                    # Archive Scanner integration (future)
 |   +-- services/                   # Business logic
 |   |   +-- audio_service.py        # Audio generation, caching, budget management
@@ -133,10 +147,13 @@ BibliothecaFabulae/
 |   |   +-- auth_service.py         # Authentication and session management
 |   |   +-- bulk_service.py         # Bulk fic operations
 |   |   +-- collection_service.py   # Collection management
+|   |   +-- demucs_service.py       # Demucs vocal isolation and clip search
+|   |   +-- dialogue_service.py     # Dialogue processing, character attribution, voice config
 |   |   +-- download_job_service.py # Download job tracking
 |   |   +-- email_service.py        # SMTP email sending
 |   |   +-- fic_service.py          # Fic CRUD, reading position, search
 |   |   +-- fts_service.py          # Full-text search indexing
+|   |   +-- gpu_service.py          # GPU worker configuration, health checks, synthesis routing
 |   |   +-- import_service.py       # Fic import orchestration
 |   |   +-- notification_service.py # Notification creation and delivery
 |   |   +-- pdf_service.py          # Print-ready PDF generation
@@ -150,8 +167,11 @@ BibliothecaFabulae/
 |   |   +-- system_log_service.py   # System log creation and querying
 |   |   +-- tag_service.py          # Tag management
 |   |   +-- update_service.py       # Fic update checking
+|   |   +-- voice_profile_service.py # Voice profile CRUD, clip management, character voice assignments
 |   +-- tts/                        # Text-to-speech engine
+|   |   +-- dialogue_detector.py    # Dialogue detection heuristics
 |   |   +-- edge_tts_engine.py      # edge-tts wrapper, paragraph extraction, silent MP3 generation
+|   |   +-- xtts_engine.py          # XTTS v2 engine, pronunciation overrides, text chunking
 +-- frontend/                       # React SPA
 |   +-- public/                     # Static assets (favicon, logo)
 |   +-- src/
@@ -159,9 +179,14 @@ BibliothecaFabulae/
 |   |   |   +-- audio.ts            # Audio generation and cache API
 |   |   |   +-- bulk.ts             # Bulk operations API
 |   |   |   +-- client.ts           # Axios instance with auth interceptors
+|   |   |   +-- demucs.ts           # Demucs vocal isolation API
+|   |   |   +-- dialogue.ts         # Dialogue attribution and character voices API
+|   |   |   +-- gameVoices.ts       # Game voice file extraction API
+|   |   |   +-- gpu.ts              # GPU configuration API
 |   |   |   +-- collections.ts      # Collections API
 |   |   |   +-- fics.ts             # Fics, chapters, reading position API
 |   |   |   +-- notifications.ts    # Notifications API
+|   |   |   +-- pronunciation.ts    # Pronunciation overrides API
 |   |   |   +-- savedFilters.ts     # Saved filters API
 |   |   |   +-- settings.ts         # Settings API
 |   |   |   +-- sources.ts          # Sources API
@@ -169,12 +194,13 @@ BibliothecaFabulae/
 |   |   |   +-- sync.ts             # Sync API
 |   |   |   +-- systemLogs.ts       # System logs API
 |   |   |   +-- tags.ts             # Tags API
+|   |   |   +-- voiceProfiles.ts    # Voice profiles API
 |   |   +-- components/             # Reusable UI components
 |   |   |   +-- collections/        # Collection modals
 |   |   |   +-- fics/               # Fic cards, filters, import, tags, print export
 |   |   |   +-- guards/             # Auth and setup route guards
 |   |   |   +-- layout/             # App shell (sidebar, topbar)
-|   |   |   +-- reader/             # TTS controls, mode modal, voice selector, progress bar
+|   |   |   +-- reader/             # TTS controls, mode modal, voice selector, progress bar, dialogue attribution panel
 |   |   |   +-- sources/            # Source cards and modals
 |   |   |   +-- ui/                 # Shared UI primitives
 |   |   +-- contexts/               # React contexts (Auth, Theme, Toast)
@@ -187,10 +213,17 @@ BibliothecaFabulae/
 |   |   |   +-- useToast.ts         # Toast notifications
 |   |   |   +-- useTTS.ts           # Browser-native TTS (Web Speech API) hook
 |   |   +-- pages/                  # Page components
-|   |   |   +-- settings/           # Settings sub-pages
+|   |   |   +-- CharactersPage.tsx  # Global character voice assignment
+|   |   |   +-- settings/           # Settings sub-pages (GPU, Voices, Pronunciation, Speaker Aliases, Audio, etc.)
 |   |   |   +-- setup/              # Setup wizard and steps
 |   |   +-- test/                   # Test setup
 |   |   +-- types/                  # TypeScript type definitions
++-- gpu_worker/                     # Standalone XTTS GPU worker service (optional, for remote GPU inference)
+|   +-- main.py                    # FastAPI app (health, synthesize endpoints)
+|   +-- tts_engine.py              # XTTS v2 wrapper (GPU inference, text chunking, silence trimming)
+|   +-- requirements.txt           # Python dependencies
+|   +-- Dockerfile                 # Python 3.11 + CUDA base image
+|   +-- docker-compose.yml         # GPU worker deployment with NVIDIA runtime
 +-- alembic/                        # Database migration scripts
 +-- Deployments/                    # Deployment configuration
 +-- tests/                          # Backend test suite (51 files, 587 tests)
@@ -239,6 +272,13 @@ SQLite in WAL (Write-Ahead Logging) mode with FTS5 for full-text search, configu
 | AudioJob | `audio_jobs` | TTS audio generation job tracking (status, progress) |
 | AudioCache | `audio_cache` | Cached chapter audio metadata (paths, sizes, retention) |
 | AudioStorageConfig | `audio_storage_config` | Audio cache budget and TTL configuration |
+| VoiceProfile | `voice_profiles` | Voice cloning reference profiles with inference parameters |
+| VoiceProfileClip | `voice_profile_clips` | Individual reference clips per voice profile (up to 10) |
+| CharacterVoiceAssignment | `character_voice_assignments` | Character to voice profile mapping (global) |
+| SpeakerNameAlias | `speaker_name_aliases` | Maps speaker names to characters for dialogue attribution |
+| PronunciationOverride | `pronunciation_overrides` | XTTS pronunciation word replacements |
+| GPUMachineConfig | `gpu_machine_config` | GPU worker mode/URL/API key (singleton) |
+| GPUJobQueue | `gpu_job_queue` | GPU synthesis job tracking |
 
 Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, `fic_characters`, `fic_collections`.
 
@@ -267,6 +307,10 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `system_log_service` | System log creation, querying, and purging |
 | `pdf_service` | Print-ready PDF generation via WeasyPrint (book, manuscript, document formats) |
 | `audio_service` | TTS audio generation orchestration, cache management, storage budget enforcement, preview cleanup |
+| `dialogue_service` | Dialogue processing via BookNLP/heuristics, character attribution, voice config hash computation |
+| `voice_profile_service` | Voice profile CRUD, multi-clip management, character voice assignments, inference parameter handling |
+| `gpu_service` | GPU worker configuration, health checks, job queuing, synthesis routing (local CPU / remote GPU) |
+| `demucs_service` | Demucs vocal isolation, audio clip search, clip segment extraction |
 
 ### Scheduled Jobs
 
@@ -278,6 +322,7 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `log_purge` | Daily 04:00 UTC | Purge old system log entries |
 | `audio_cache_cleanup` | Daily 05:00 UTC | Purge expired audio cache, enforce storage budget, clean old previews |
 | `audio_preview_cleanup` | Hourly | Delete voice preview files older than 1 hour |
+| `gpu_queue_processor` | Every 5 minutes | Process queued GPU synthesis jobs when worker is online |
 
 ### API Endpoints
 
@@ -298,6 +343,12 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `/api/bulk/*` | Bulk operations on fics | Yes |
 | `/api/system-logs/*` | System log viewing and stats | Yes |
 | `/api/audio/*` | Voice listing, audio generation, job polling, file serving, cache management, storage config | Yes |
+| `/api/dialogue/*` | Dialogue attribution, character voice assignment, speaker aliases | Yes |
+| `/api/gpu/*` | GPU mode configuration, health checks, job queue | Yes |
+| `/api/voice-profiles/*` | Voice profile CRUD, clip management, audio preview | Yes |
+| `/api/demucs/*` | Clip search, vocal isolation, result approval | Yes |
+| `/api/game-voices/*` | Game voice file scanning, preview, approval | Yes |
+| `/api/pronunciation/*` | Pronunciation override CRUD | Yes |
 
 ## Text-to-Speech
 
@@ -321,9 +372,38 @@ Uses edge-tts for high-quality neural voice synthesis with 300+ Microsoft Edge v
 | Position | Resumes from saved reading position |
 | Voices | Searchable voice selector with locale grouping, gender badges, and audio preview |
 
+### Gendered Voices (Phase 3)
+
+Uses BookNLP and heuristic fallback for dialogue attribution, then assigns different edge-tts voices by speaker gender.
+
+| Component | Detail |
+|---|---|
+| Attribution | BookNLP entity/quote pipeline with heuristic fallback for short chapters |
+| Voices | Configurable narrator, male dialogue, and female dialogue voices |
+| Speaker Aliases | Maps ambiguous speaker names to characters for attribution |
+| Storage | `{storage_path}/audio/{fic_id}/{chapter_id}_gendered/p{NNNN}.mp3` |
+| Cache | Invalidated when voice configuration or assignments change |
+
+### Character Voices (Phase 4)
+
+Uses Coqui XTTS v2 for zero-shot voice cloning with character-specific voices.
+
+| Component | Detail |
+|---|---|
+| Engine | Coqui XTTS v2 with zero-shot voice cloning |
+| Execution Modes | Local CPU (slow, ~30-60s/paragraph) or Remote GPU Worker (fast, ~5-10s/paragraph) |
+| Voice Profiles | Up to 10 reference clips per profile, 6-15s WAV each |
+| Clip Acquisition | Manual upload, Demucs vocal isolation from audio files, game voice file extraction |
+| Inference Parameters | Per-profile temperature, repetition_penalty, top_k, top_p, speed, gpt_cond_len |
+| Pronunciation | Word-level overrides for XTTS (regex word-boundary substitution) |
+| Text Chunking | 150-char max per chunk, sentence-boundary splitting, silence trimming, 80ms inter-chunk gap |
+| Hybrid Output | XTTS for characters with profiles, edge-tts fallback for characters without |
+| GPU Job Queue | Scheduler-based queue processing when remote GPU worker is offline |
+| Storage | `{storage_path}/audio/{fic_id}/{chapter_id}_character/p{NNNN}.mp3` |
+
 ### Mode Selection
 
-When the user clicks the TTS button, a modal offers "Browser TTS" (instant) or "Basic" (edge-tts). The choice can be remembered and changed later via the mode icon in the playback controls.
+When the user clicks the TTS button, a modal offers four columns: "Browser TTS" (instant, Web Speech API), "Basic" (single edge-tts voice), "Gendered" (male/female/narrator voices), and "Character Voices" (XTTS voice cloning). Character Voices is disabled with a link to Settings when GPU is not configured. The choice can be remembered and changed later via the mode icon in the playback controls.
 
 ## Authentication and Security
 
@@ -411,7 +491,12 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | Settings — Notifications | `/settings/notifications` | Per-type notification delivery preferences |
 | Settings — Collections | `/settings/collections` | Collection management |
 | Settings — Tags | `/settings/tags` | Tag management |
+| Settings — GPU | `/settings/gpu` | GPU mode configuration, worker URL, health check |
+| Settings — Voices | `/settings/voices` | Voice profile management (upload, clip search, game extract) |
+| Settings — Pronunciation | `/settings/pronunciation` | XTTS pronunciation overrides |
+| Settings — Speaker Aliases | `/settings/speaker-aliases` | Speaker name to character mapping |
 | Settings — System Logs | `/settings/logs` | Application event log viewer |
+| Characters | `/characters` | Global character voice assignment across all fics |
 
 ## Data Persistence
 
@@ -441,6 +526,13 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | `audio_jobs` | TTS generation job tracking |
 | `audio_cache` | Cached chapter audio metadata |
 | `audio_storage_config` | Audio cache budget configuration |
+| `voice_profiles` | Voice cloning reference profiles |
+| `voice_profile_clips` | Reference clips per profile |
+| `character_voice_assignments` | Character to voice profile mapping |
+| `speaker_name_aliases` | Speaker name to character mapping |
+| `pronunciation_overrides` | XTTS pronunciation replacements |
+| `gpu_machine_config` | GPU worker configuration (singleton) |
+| `gpu_job_queue` | GPU synthesis job tracking |
 | `alembic_version` | Migration version tracking |
 
 ### File System
@@ -455,6 +547,10 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | Voice Previews | `{storage_path}/audio/_previews/{voice_name}.mp3` (auto-cleaned hourly) |
 | Silent Pauses | `{storage_path}/audio/_pauses/pause.mp3` |
 | Collection Covers | `{storage_path}/collection_covers/` |
+| Gendered Audio | `{storage_path}/audio/{fic_id}/{chapter_id}_gendered/p{NNNN}.mp3` |
+| Character Audio | `{storage_path}/audio/{fic_id}/{chapter_id}_character/p{NNNN}.mp3` |
+| Voice Profiles | `{storage_path}/voice_profiles/{profile_id}/` |
+| Demucs Output | `{storage_path}/demucs_output/` |
 
 ### Datetime Handling
 
@@ -495,9 +591,11 @@ LOG_MAX_BYTES=10485760
 LOG_BACKUP_COUNT=5
 ACCESS_TOKEN_EXPIRE_MINUTES=15
 REFRESH_TOKEN_EXPIRE_DAYS=7
-FLARESOLVERR_URL=<optional, for Cloudflare-protected sites>
+FLARESOLVERR_URL=<optional, URL of standalone FlareSolverr container for Cloudflare-protected sites>
 EDGE_TTS_DEFAULT_VOICE=en-US-AriaNeural
 AUDIO_GENERATION_TIMEOUT=300
+COQUI_TOS_AGREED=1 (required for XTTS model download)
+TORCH_FORCE_WEIGHTS_ONLY_LOAD=0 (required for XTTS checkpoint loading)
 ```
 
 ### Runtime Settings (Database)
@@ -538,7 +636,7 @@ Managed via the Settings page after setup:
 
 | Workflow | Trigger | Steps |
 |---|---|---|
-| **CI on Commit** (`Commit.yml`) | Push to any branch | Checkout, Setup Python 3.12, Install backend deps, Setup Node.js 22, Install frontend deps, Build frontend |
+| **CI on Commit** (`Commit.yml`) | Push to any branch | Checkout, Setup Python 3.11, Install backend deps, Setup Node.js 22, Install frontend deps, Build frontend |
 | **CI on Pull Request** (`Pull Request.yml`) | PR to any branch | All Commit steps + Run frontend tests (`npm test`), Run backend tests with coverage (`pytest --cov=backend`), Post coverage status, Upload coverage artifact |
 | **Check for Linked Issue** (`PR Linked Issue.yml`) | PR opened/edited/reopened/synchronised | Verifies PR has linked GitHub issues |
 
@@ -555,7 +653,7 @@ Managed via the Settings page after setup:
 
 Multi-stage Dockerfile:
 1. **Stage 1** (`node:22-alpine`): Builds React frontend
-2. **Stage 2** (`python:3.12-slim`): Installs Python dependencies, copies backend + built frontend, runs as non-root user
+2. **Stage 2** (`python:3.11-slim`): Installs Python dependencies (including Coqui TTS, PyTorch CPU, BookNLP, Demucs), copies backend + built frontend, runs as non-root user
 
 **Production (`docker-compose.yml`):**
 - `app` service: FastAPI + built frontend, volumes for data/logs/storage
@@ -564,7 +662,13 @@ Multi-stage Dockerfile:
 
 **Development (`docker-compose.dev.yml`):**
 - `app` service on port 7000, hardcoded dev secrets, bind-mounted data/logs/storage volumes
-- `flaresolverr` service for Cloudflare-protected site access
+- FlareSolverr runs as a standalone external container (accessed via `host.docker.internal:8191`)
+
+**GPU Worker (`gpu_worker/docker-compose.yml`):**
+- Optional standalone service deployed on a GPU machine for fast XTTS v2 inference
+- Python 3.11 base with NVIDIA CUDA runtime, `COQUI_TOS_AGREED=1` and `TORCH_FORCE_WEIGHTS_ONLY_LOAD=0`
+- Exposes port 8001, authenticated via `API_KEY` header
+- Can also be run directly via VS Code for development (Python 3.11 venv)
 
 ### IIS (Windows)
 
@@ -584,10 +688,11 @@ Multi-stage Dockerfile:
 
 ### Runtime Prerequisites
 
-- Python 3.12+
+- Python 3.11 (3.12+ is incompatible with Coqui TTS)
 - Node.js 22+ (build only)
 - Docker and Docker Compose (Linux deployment)
 - IIS with URL Rewrite and ARR (Windows deployment)
+- NVIDIA GPU with CUDA (optional, for remote GPU worker)
 
 ### Network Requirements
 
@@ -609,3 +714,5 @@ Multi-stage Dockerfile:
 | Docker Dev (app) | `http://localhost:7000` |
 | FastAPI (direct) | `http://localhost:8000` |
 | Vite Dev Server | `http://localhost:5173` |
+| FlareSolverr | `http://localhost:8191` |
+| GPU Worker | `http://<gpu-machine-ip>:8001` |

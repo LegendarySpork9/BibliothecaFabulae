@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cpu,
   Download,
   FolderOpen,
   Globe,
@@ -13,15 +14,21 @@ import {
   HardDrive,
   Heart,
   LayoutDashboard,
+  Languages,
+  Link2,
   ListChecks,
   LogOut,
   Mail,
+  Mic,
   Palette,
   RefreshCw,
   ScrollText,
   Search,
+  Settings,
   Tags,
   UserCircle,
+  Users,
+  Volume2,
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -29,7 +36,6 @@ import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 
 import { getUnreadCount } from "../../api/notifications";
-
 import { useAuth } from "../../hooks/useAuth";
 import { SidebarLink } from "./SidebarLink";
 
@@ -49,6 +55,7 @@ export function Sidebar({
   const location = useLocation();
   const { logout } = useAuth();
   const [libraryExpanded, setLibraryExpanded] = useState(true);
+  const [settingsExpanded, setSettingsExpanded] = useState(false);
 
   const { data: unreadData } = useQuery({
     queryKey: ["notifications", "unread-count"],
@@ -60,6 +67,9 @@ export function Sidebar({
 
   useEffect(() => {
     onClose();
+    if (location.pathname.startsWith("/settings")) {
+      setSettingsExpanded(true);
+    }
   }, [location.pathname, onClose]);
 
   useEffect(() => {
@@ -146,6 +156,12 @@ export function Sidebar({
             collapsed={collapsed}
           />
           <SidebarLink
+            to="/characters"
+            icon={Users}
+            label="Characters"
+            collapsed={collapsed}
+          />
+          <SidebarLink
             to="/downloads"
             icon={Download}
             label="Downloads"
@@ -171,74 +187,49 @@ export function Sidebar({
             )}
           </div>
 
-          <div className="pt-4 pb-2">
-            {!collapsed && (
-              <span className="px-3 text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500">
-                Settings
-              </span>
-            )}
-          </div>
-
-          <SidebarLink
-            to="/settings/sources"
-            icon={Globe}
-            label="Sources"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/sync"
-            icon={RefreshCw}
-            label="Sync"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/storage"
-            icon={HardDrive}
-            label="Storage"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/theme"
-            icon={Palette}
-            label="Theme"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/account"
-            icon={UserCircle}
-            label="Account"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/backup"
-            icon={Archive}
-            label="Backup"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/smtp"
-            icon={Mail}
-            label="SMTP"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/notifications"
-            icon={BellRing}
-            label="Notification Prefs"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/tags"
-            icon={Tags}
-            label="Tags"
-            collapsed={collapsed}
-          />
-          <SidebarLink
-            to="/settings/logs"
-            icon={ScrollText}
-            label="System Logs"
-            collapsed={collapsed}
-          />
+          {!collapsed ? (
+            <div>
+              <button
+                onClick={() => setSettingsExpanded(!settingsExpanded)}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors mt-4"
+              >
+                <Settings className="h-5 w-5 shrink-0" />
+                <span className="flex-1 text-left">Settings</span>
+                {settingsExpanded ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </button>
+              {settingsExpanded && (
+                <div className="ml-6 mt-1 space-y-0.5">
+                  <SidebarLink to="/settings/sources" icon={Globe} label="Sources" collapsed={false} />
+                  <SidebarLink to="/settings/sync" icon={RefreshCw} label="Sync" collapsed={false} />
+                  <SidebarLink to="/settings/collections" icon={FolderOpen} label="Collections" collapsed={false} />
+                  <SidebarLink to="/settings/tags" icon={Tags} label="Tags" collapsed={false} />
+                  <SidebarLink to="/settings/audio" icon={Volume2} label="Audio" collapsed={false} />
+                  <SidebarLink to="/settings/gpu" icon={Cpu} label="GPU" collapsed={false} />
+                  <SidebarLink to="/settings/voices" icon={Mic} label="Voices" collapsed={false} />
+                  <SidebarLink to="/settings/aliases" icon={Link2} label="Aliases" collapsed={false} />
+                  <SidebarLink to="/settings/pronunciation" icon={Languages} label="Pronunciation" collapsed={false} />
+                  <SidebarLink to="/settings/theme" icon={Palette} label="Theme" collapsed={false} />
+                  <SidebarLink to="/settings/storage" icon={HardDrive} label="Storage" collapsed={false} />
+                  <SidebarLink to="/settings/smtp" icon={Mail} label="SMTP" collapsed={false} />
+                  <SidebarLink to="/settings/notifications" icon={BellRing} label="Notification Prefs" collapsed={false} />
+                  <SidebarLink to="/settings/backup" icon={Archive} label="Backup" collapsed={false} />
+                  <SidebarLink to="/settings/account" icon={UserCircle} label="Account" collapsed={false} />
+                  <SidebarLink to="/settings/logs" icon={ScrollText} label="System Logs" collapsed={false} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <SidebarLink
+              to="/settings/storage"
+              icon={Settings}
+              label="Settings"
+              collapsed={collapsed}
+            />
+          )}
         </nav>
       </div>
 

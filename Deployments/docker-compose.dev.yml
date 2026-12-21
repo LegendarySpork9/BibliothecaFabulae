@@ -16,22 +16,13 @@ services:
       - CORS_ORIGINS=["http://localhost:7000"]
       - ENVIRONMENT=development
       - LOG_DIR=./logs
-      - FLARESOLVERR_URL=http://flaresolverr:8191
+      - FLARESOLVERR_URL=http://host.docker.internal:8191
+      - COQUI_TOS_AGREED=1
+      - TORCH_FORCE_WEIGHTS_ONLY_LOAD=0
     volumes:
       - ../data:/app/data
       - ../logs:/app/logs
       - ../storage:/app/storage
-    depends_on:
-      - flaresolverr
     command: >
       sh -c "alembic upgrade head 2>/dev/null || alembic stamp head &&
              uvicorn backend.main:app --host 0.0.0.0 --port 7000"
-
-  flaresolverr:
-    image: ghcr.io/flaresolverr/flaresolverr:latest
-    container_name: bibliothecafabulae-flaresolverr
-    environment:
-      - LOG_LEVEL=info
-      - BROWSER_TIMEOUT=120000
-      - TZ=Europe/London
-    restart: unless-stopped

@@ -1,3 +1,5 @@
+import client from "./client";
+
 import type {
   ChapterContent,
   ChapterSummary,
@@ -7,8 +9,6 @@ import type {
   SearchResponse,
   SupportedSiteInfo,
 } from "../types/fic";
-
-import client from "./client";
 
 export async function getFics(params?: {
   source_site?: string;

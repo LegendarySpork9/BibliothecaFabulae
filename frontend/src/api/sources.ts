@@ -1,6 +1,6 @@
-import type { Source, SupportedSite } from "../types/source";
-
 import client from "./client";
+
+import type { Source, SupportedSite } from "../types/source";
 
 export async function getSupportedSites(): Promise<SupportedSite[]> {
   const response = await client.get("/sources/supported");

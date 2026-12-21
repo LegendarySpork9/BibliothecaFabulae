@@ -1,4 +1,5 @@
 import client from "./client";
+
 import type {
   ChapterNlpStatus,
   DialogueAttribution,
@@ -95,6 +96,41 @@ export async function updateVoiceConfig(
   const url = ficId != null ? `/audio/voice-config/${ficId}` : "/audio/voice-config";
   const response = await client.patch(url, data);
   return response.data;
+}
+
+export async function getUnresolvedSpeakers(
+  chapterId: number,
+): Promise<string[]> {
+  const response = await client.get(
+    `/dialogue/unresolved-speakers/${chapterId}`,
+  );
+  return response.data;
+}
+
+export async function getSpeakerAliases(): Promise<
+  Array<{
+    id: number;
+    speaker_name: string;
+    character_id: number;
+    character_name: string;
+  }>
+> {
+  const response = await client.get("/dialogue/speaker-aliases");
+  return response.data;
+}
+
+export async function createSpeakerAlias(
+  speakerName: string,
+  characterId: number,
+): Promise<void> {
+  await client.post("/dialogue/speaker-aliases", {
+    speaker_name: speakerName,
+    character_id: characterId,
+  });
+}
+
+export async function deleteSpeakerAlias(aliasId: number): Promise<void> {
+  await client.delete(`/dialogue/speaker-aliases/${aliasId}`);
 }
 
 export async function updateCharacterGender(

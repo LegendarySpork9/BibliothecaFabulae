@@ -166,6 +166,11 @@ export function SystemLogsPage() {
           <option value="import">Import</option>
           <option value="sync">Sync</option>
           <option value="update_check">Update Check</option>
+          <option value="audio">Audio</option>
+          <option value="dialogue">Dialogue</option>
+          <option value="voice_profile">Voice Profile</option>
+          <option value="gpu">GPU</option>
+          <option value="maintenance">Maintenance</option>
           <option value="auth_health">Auth Health</option>
           <option value="rate_limit">Rate Limit</option>
           <option value="validation">Validation</option>

@@ -1,6 +1,6 @@
-import type { ScheduledJob, SyncState } from "../types/source";
-
 import client from "./client";
+
+import type { ScheduledJob, SyncState } from "../types/source";
 
 export async function cancelSync(
   sourceId: number

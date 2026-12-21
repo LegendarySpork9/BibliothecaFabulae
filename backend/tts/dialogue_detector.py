@@ -1,3 +1,4 @@
+# Load libraries
 import asyncio
 import logging
 import os
@@ -28,6 +29,7 @@ OPEN_QUOTES = {'"', '“', '«'}
 CLOSE_QUOTES = {'"', '”', '»'}
 
 
+# Holds the dialogue attribution result for a single paragraph
 @dataclass
 class ParagraphAttribution:
     paragraph_index: int
@@ -36,6 +38,7 @@ class ParagraphAttribution:
     confidence: float = 0.0
 
 
+# Abstract base class for dialogue detection strategies
 class DialogueDetector(ABC):
     @abstractmethod
     async def detect(
@@ -46,6 +49,10 @@ class DialogueDetector(ABC):
         ...
 
 
+_speaker_alias_cache: dict[str, int | None] = {}
+
+
+# Matches a speaker name to a character using exact, partial, and alias lookups
 def _match_speaker_to_character(
     speaker_name: str,
     characters: list[dict],
@@ -71,11 +78,49 @@ def _match_speaker_to_character(
         if any(part == name_lower for part in char_parts):
             return char
 
+    if name_lower in _speaker_alias_cache:
+        alias_char_id = _speaker_alias_cache[name_lower]
+
+        if alias_char_id is not None:
+            for char in characters:
+                if char.get("id") == alias_char_id:
+                    return char
+
     return None
 
 
+# Loads speaker name to character mappings from the database into the alias cache
+def load_speaker_aliases() -> None:
+    import sqlite3
+    import os
+
+    db_path = os.environ.get("DATABASE_PATH", "data/bibliothecafabulae.db")
+
+    if not os.path.exists(db_path):
+        for candidate in ["./data/bibliothecafabulae.db", "/app/data/bibliothecafabulae.db"]:
+            if os.path.exists(candidate):
+                db_path = candidate
+                break
+
+    try:
+        conn = sqlite3.connect(db_path)
+        cursor = conn.cursor()
+        cursor.execute("SELECT speaker_name, character_id FROM speaker_name_aliases")
+        _speaker_alias_cache.clear()
+
+        for row in cursor.fetchall():
+            _speaker_alias_cache[row[0].lower().strip()] = row[1]
+
+        conn.close()
+
+    except Exception:
+        pass
+
+
+# Infers a character's gender from pronoun usage counts
 def _gender_from_pronouns(he_count: int, she_count: int, they_count: int) -> str | None:
     total = he_count + she_count + they_count
+
     if total == 0:
         return None
 
@@ -88,6 +133,7 @@ def _gender_from_pronouns(he_count: int, she_count: int, they_count: int) -> str
     return None
 
 
+# Maps a gender string to the corresponding dialogue segment type
 def _segment_type_from_gender(gender: str | None) -> str:
     if gender is None:
         return "unknown_dialogue"
@@ -103,6 +149,7 @@ def _segment_type_from_gender(gender: str | None) -> str:
     return "unknown_dialogue"
 
 
+# Checks whether a paragraph contains dialogue based on quote character count
 def _has_dialogue(text: str) -> bool:
     quotes = QUOTE_PATTERN.findall(text)
     return len(quotes) >= 2
@@ -112,6 +159,7 @@ MALE_PRONOUNS = re.compile(r'\b(he|him|his)\b', re.IGNORECASE)
 FEMALE_PRONOUNS = re.compile(r'\b(she|her)\b', re.IGNORECASE)
 
 
+# Extracts the speaker name from a dialogue attribution tag near a speech verb
 def _extract_speaker_from_tag(text: str, characters: list[dict]) -> str | None:
     match = SPEECH_VERBS.search(text)
 
@@ -137,6 +185,7 @@ def _extract_speaker_from_tag(text: str, characters: list[dict]) -> str | None:
     return None
 
 
+# Detects the speaker's gender from pronouns near a speech verb
 def _detect_pronoun_gender(text: str) -> str | None:
     match = SPEECH_VERBS.search(text)
 
@@ -155,6 +204,7 @@ def _detect_pronoun_gender(text: str) -> str | None:
     return None
 
 
+# Dialogue detector using speech verb and pronoun heuristics
 class HeuristicDetector(DialogueDetector):
     async def detect(
         self,
@@ -220,6 +270,7 @@ class HeuristicDetector(DialogueDetector):
         return attributions
 
 
+# Dialogue detector using the BookNLP NLP pipeline for quote attribution
 class BookNLPDetector(DialogueDetector):
     async def detect(
         self,
@@ -281,7 +332,10 @@ class BookNLPDetector(DialogueDetector):
 
             speaker_name = char_name_map.get(speaker_id)
             mention = quote.get("speaker_name", "")
-            matched_char = _match_speaker_to_character(speaker_name or mention, characters)
+            matched_char = _match_speaker_to_character(speaker_name, characters) if speaker_name else None
+
+            if not matched_char and mention:
+                matched_char = _match_speaker_to_character(mention, characters)
 
             if matched_char and matched_char.get("gender"):
                 gender = matched_char["gender"]
@@ -301,10 +355,23 @@ class BookNLPDetector(DialogueDetector):
             segment_type = _segment_type_from_gender(gender)
 
             attr = attributions[para_idx]
+            new_speaker = matched_char["name"] if matched_char else (speaker_name or mention)
+            new_char_id = matched_char.get("id") if matched_char else None
+            prev_char_id = getattr(attr, "_char_id", None)
 
-            if attr.segment_type == "narration" or quote.get("confidence", 0.5) > attr.confidence:
+            if (attr.segment_type != "narration"
+                    and attr.speaker_name
+                    and new_char_id and prev_char_id
+                    and new_char_id != prev_char_id):
+                attr.segment_type = "narration"
+                attr.speaker_name = None
+                attr._char_id = None
+                attr.confidence = 1.0
+                
+            elif attr.segment_type == "narration" or quote.get("confidence", 0.5) > attr.confidence:
                 attr.segment_type = segment_type
-                attr.speaker_name = matched_char["name"] if matched_char else (speaker_name or mention)
+                attr.speaker_name = new_speaker
+                attr._char_id = new_char_id
                 attr.confidence = quote.get("confidence", 0.7)
 
         return attributions
@@ -465,6 +532,7 @@ class BookNLPDetector(DialogueDetector):
         return None
 
 
+# Checks whether the BookNLP library is importable
 def _booknlp_available() -> bool:
     try:
         from booknlp.booknlp import BookNLP  # noqa: F401
@@ -474,6 +542,7 @@ def _booknlp_available() -> bool:
         return False
 
 
+# Returns the best available dialogue detector instance
 def get_detector() -> DialogueDetector:
     if _booknlp_available():
         logger.info("Using BookNLP dialogue detector")

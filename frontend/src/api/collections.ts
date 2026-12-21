@@ -1,6 +1,6 @@
-import type { FicListResponse } from "../types/fic";
-
 import client from "./client";
+
+import type { FicListResponse } from "../types/fic";
 
 export interface CollectionMetadata {
   creator?: string;
