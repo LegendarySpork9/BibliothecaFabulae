@@ -390,13 +390,16 @@ Uses Coqui XTTS v2 for zero-shot voice cloning with character-specific voices.
 
 | Component | Detail |
 |---|---|
-| Engine | Coqui XTTS v2 with zero-shot voice cloning |
+| Engine | Coqui XTTS v2 with zero-shot voice cloning (experimental — quality varies) |
 | Execution Modes | Local CPU (slow, ~30-60s/paragraph) or Remote GPU Worker (fast, ~5-10s/paragraph) |
-| Voice Profiles | Up to 10 reference clips per profile, 6-15s WAV each |
+| Voice Profiles | Up to 10 reference clips per profile, 1-30s each (WAV/FLAC/OGG/MP3) |
 | Clip Acquisition | Manual upload, Demucs vocal isolation from audio files, game voice file extraction |
-| Inference Parameters | Per-profile temperature, repetition_penalty, top_k, top_p, speed, gpt_cond_len |
+| Clip Preprocessing | Silence trimming at -35dB threshold, normalisation to -20 dBFS, stereo-to-mono conversion on upload |
+| Inference Parameters | Per-profile temperature, repetition_penalty, top_k, top_p, speed, gpt_cond_len, cleanup_voice, seed |
+| Conditioning Latents | Computed once per synthesis call via `get_conditioning_latents()`, reused across all chunks for voice consistency |
 | Pronunciation | Word-level overrides for XTTS (regex word-boundary substitution) |
-| Text Chunking | 150-char max per chunk, sentence-boundary splitting, silence trimming, 80ms inter-chunk gap |
+| Semicolon Trick | Sentence-ending periods replaced with semicolons before synthesis to prevent XTTS end-of-sequence hallucination |
+| Text Chunking | 150-char max per chunk, sentence-boundary splitting, silence trimming, 300ms sentence-boundary gap, 100ms mid-sentence gap |
 | Hybrid Output | XTTS for characters with profiles, edge-tts fallback for characters without |
 | GPU Job Queue | Scheduler-based queue processing when remote GPU worker is offline |
 | Storage | `{storage_path}/audio/{fic_id}/{chapter_id}_character/p{NNNN}.mp3` |

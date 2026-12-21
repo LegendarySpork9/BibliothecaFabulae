@@ -94,7 +94,7 @@ def _split_text(text: str) -> list[str]:
     if len(text) <= MAX_CHARS_PER_CHUNK:
         return [text]
 
-    sentences = re.split(r'(?<=[.!?](?:")?)\s+', text)
+    sentences = re.split(r'(?:(?<=[.!?])|(?<=[.!?]"))\s+', text)
     chunks = []
     current = ""
 

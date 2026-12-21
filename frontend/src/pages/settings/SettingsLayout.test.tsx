@@ -19,14 +19,24 @@ describe("SettingsLayout", () => {
     expect(screen.getByText("Settings")).toBeInTheDocument();
   });
 
-  it("renders all 6 tab links", () => {
+  it("renders all 16 tab links", () => {
     renderSettings();
 
-    expect(screen.getByText("Storage")).toBeInTheDocument();
+    expect(screen.getByText("Sources")).toBeInTheDocument();
+    expect(screen.getByText("Sync")).toBeInTheDocument();
+    expect(screen.getByText("Collections")).toBeInTheDocument();
+    expect(screen.getByText("Tags")).toBeInTheDocument();
+    expect(screen.getByText("Audio")).toBeInTheDocument();
+    expect(screen.getByText("GPU")).toBeInTheDocument();
+    expect(screen.getByText("Voices")).toBeInTheDocument();
+    expect(screen.getByText("Aliases")).toBeInTheDocument();
+    expect(screen.getByText("Pronunciation")).toBeInTheDocument();
     expect(screen.getByText("Theme")).toBeInTheDocument();
-    expect(screen.getByText("Account")).toBeInTheDocument();
-    expect(screen.getByText("Backup")).toBeInTheDocument();
+    expect(screen.getByText("Storage")).toBeInTheDocument();
     expect(screen.getByText("SMTP")).toBeInTheDocument();
     expect(screen.getByText("Notifications")).toBeInTheDocument();
+    expect(screen.getByText("Backup")).toBeInTheDocument();
+    expect(screen.getByText("Account")).toBeInTheDocument();
+    expect(screen.getByText("System Logs")).toBeInTheDocument();
   });
 });
