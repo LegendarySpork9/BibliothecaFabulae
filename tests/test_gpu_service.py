@@ -1,3 +1,6 @@
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,9 +11,11 @@ from backend.services.gpu_service import (
     check_gpu_health,
     get_gpu_config,
     get_gpu_queue_list,
+    get_gpu_queue_status,
     get_pending_gpu_jobs,
     is_character_voice_enabled,
     is_gpu_available,
+    process_gpu_queue,
     queue_gpu_job,
     update_gpu_config,
 )
@@ -238,3 +243,210 @@ async def test_get_gpu_queue_list_returns_all(db_session: AsyncSession):
     statuses = {e["status"] for e in queue_list}
     assert "queued" in statuses
     assert "complete" in statuses
+
+
+# --- check_gpu_health remote_gpu ---
+
+
+@pytest.mark.asyncio
+async def test_check_gpu_health_remote_no_url(db_session: AsyncSession):
+    await update_gpu_config(db_session, mode="remote_gpu")
+
+    result = await check_gpu_health(db_session)
+
+    assert result["status"] == "error"
+    assert result["mode"] == "remote_gpu"
+    assert "No worker URL" in result["error"]
+
+
+@pytest.mark.asyncio
+@patch("backend.services.gpu_service.httpx.AsyncClient")
+async def test_check_gpu_health_remote_online(
+    mock_client_cls, db_session: AsyncSession
+):
+    await update_gpu_config(
+        db_session, mode="remote_gpu", worker_url="http://gpu:8080"
+    )
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"gpu_available": True}
+    mock_resp.raise_for_status = MagicMock()
+    mock_instance = AsyncMock()
+    mock_instance.get = AsyncMock(return_value=mock_resp)
+    mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_instance)
+    mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    result = await check_gpu_health(db_session)
+
+    assert result["status"] == "online"
+    assert result["mode"] == "remote_gpu"
+    assert result["gpu_available"] is True
+
+
+@pytest.mark.asyncio
+@patch("backend.services.gpu_service.httpx.AsyncClient")
+async def test_check_gpu_health_remote_connect_error(
+    mock_client_cls, db_session: AsyncSession
+):
+    await update_gpu_config(
+        db_session, mode="remote_gpu", worker_url="http://gpu:8080"
+    )
+
+    mock_instance = AsyncMock()
+    mock_instance.get = AsyncMock(
+        side_effect=httpx.ConnectError("Connection refused")
+    )
+    mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_instance)
+    mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    result = await check_gpu_health(db_session)
+
+    assert result["status"] == "offline"
+    assert result["mode"] == "remote_gpu"
+    assert "Cannot connect" in result["error"]
+
+
+@pytest.mark.asyncio
+@patch("backend.services.gpu_service.httpx.AsyncClient")
+async def test_check_gpu_health_remote_generic_error(
+    mock_client_cls, db_session: AsyncSession
+):
+    await update_gpu_config(
+        db_session, mode="remote_gpu", worker_url="http://gpu:8080"
+    )
+
+    mock_instance = AsyncMock()
+    mock_instance.get = AsyncMock(side_effect=RuntimeError("Unexpected failure"))
+    mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_instance)
+    mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    result = await check_gpu_health(db_session)
+
+    assert result["status"] == "error"
+    assert result["mode"] == "remote_gpu"
+    assert "Unexpected failure" in result["error"]
+
+
+@pytest.mark.asyncio
+@patch("backend.services.gpu_service.httpx.AsyncClient")
+async def test_check_gpu_health_remote_with_api_key(
+    mock_client_cls, db_session: AsyncSession
+):
+    await update_gpu_config(
+        db_session,
+        mode="remote_gpu",
+        worker_url="http://gpu:8080",
+        api_key="secret-key-123",
+    )
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = {"gpu_available": True}
+    mock_resp.raise_for_status = MagicMock()
+    mock_instance = AsyncMock()
+    mock_instance.get = AsyncMock(return_value=mock_resp)
+    mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_instance)
+    mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
+
+    result = await check_gpu_health(db_session)
+
+    assert result["status"] == "online"
+    mock_instance.get.assert_called_once()
+    call_kwargs = mock_instance.get.call_args
+    assert call_kwargs[1]["headers"]["X-API-Key"] == "secret-key-123"
+
+
+# --- process_gpu_queue ---
+
+
+@pytest.mark.asyncio
+async def test_process_gpu_queue_disabled_returns_zero(db_session: AsyncSession):
+    result = await process_gpu_queue(db_session)
+
+    assert result == 0
+
+
+@pytest.mark.asyncio
+async def test_process_gpu_queue_no_pending_returns_zero(db_session: AsyncSession):
+    await update_gpu_config(db_session, mode="local_cpu")
+
+    result = await process_gpu_queue(db_session)
+
+    assert result == 0
+
+
+# --- get_gpu_queue_status ---
+
+
+@pytest.mark.asyncio
+async def test_get_gpu_queue_status_existing(db_session: AsyncSession):
+    fic = await _make_fic(db_session)
+    chapter = await _make_chapter(db_session, fic.id)
+    audio_job = await _make_audio_job(db_session, fic.id, chapter.id)
+
+    queue_id = await queue_gpu_job(
+        db_session,
+        audio_job_id=audio_job.id,
+        fic_id=fic.id,
+        chapter_id=chapter.id,
+        voice_profiles_needed=[1, 2],
+    )
+
+    status = await get_gpu_queue_status(db_session, queue_id)
+
+    assert status is not None
+    assert status["id"] == queue_id
+    assert status["status"] == "queued"
+    assert status["fic_id"] == fic.id
+    assert status["voice_profiles_needed"] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_get_gpu_queue_status_missing(db_session: AsyncSession):
+    status = await get_gpu_queue_status(db_session, 99999)
+
+    assert status is None
+
+
+# --- update_gpu_config api_key ---
+
+
+@pytest.mark.asyncio
+async def test_update_gpu_config_changes_api_key(db_session: AsyncSession):
+    result = await update_gpu_config(db_session, api_key="my-secret")
+
+    assert result["api_key"] == "my-secret"
+
+    result2 = await update_gpu_config(db_session, api_key="new-secret")
+
+    assert result2["api_key"] == "new-secret"
+
+
+# --- is_gpu_available remote_gpu ---
+
+
+@pytest.mark.asyncio
+async def test_is_gpu_available_remote_gpu_online(db_session: AsyncSession):
+    await update_gpu_config(
+        db_session, mode="remote_gpu", worker_url="http://gpu:8080"
+    )
+
+    from sqlalchemy import select
+    from backend.models.gpu_config import GPUMachineConfig
+
+    result = await db_session.execute(
+        select(GPUMachineConfig).where(GPUMachineConfig.id == 1)
+    )
+    config = result.scalar_one()
+    config.last_health_status = "online"
+    await db_session.flush()
+
+    assert await is_gpu_available(db_session) is True
+
+
+@pytest.mark.asyncio
+async def test_is_gpu_available_remote_gpu_offline(db_session: AsyncSession):
+    await update_gpu_config(
+        db_session, mode="remote_gpu", worker_url="http://gpu:8080"
+    )
+
+    assert await is_gpu_available(db_session) is False
