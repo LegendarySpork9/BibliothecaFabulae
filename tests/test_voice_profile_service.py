@@ -8,8 +8,12 @@ import pytest
 import soundfile as sf
 from sqlalchemy.ext.asyncio import AsyncSession
 
-_sf_write_available = hasattr(sf, "write")
-needs_sf_write = pytest.mark.skipif(not _sf_write_available, reason="soundfile.write not available (missing libsndfile)")
+try:
+    sf.read(io.BytesIO(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x22\x56\x00\x00\x44\xac\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"))
+    _sf_available = True
+except Exception:
+    _sf_available = False
+needs_soundfile = pytest.mark.skipif(not _sf_available, reason="soundfile not functional (missing libsndfile)")
 
 from backend.core.auth import hash_password
 from backend.core.config import settings
@@ -83,6 +87,7 @@ async def _setup_settings(db: AsyncSession, storage_path: str) -> None:
 # --- validate_reference_clip ---
 
 
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_validate_valid_wav():
     wav = _make_wav(duration=5.0)
@@ -91,6 +96,7 @@ async def test_validate_valid_wav():
     assert result["duration_seconds"] == 5.0
 
 
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_validate_too_short_clip():
     wav = _make_wav(duration=0.5)
@@ -99,6 +105,7 @@ async def test_validate_too_short_clip():
     assert "too short" in result["error"].lower()
 
 
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_validate_too_long_clip():
     wav = _make_wav(duration=31.0)
@@ -117,7 +124,7 @@ async def test_validate_invalid_bytes():
 # --- upload_reference_clip ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_upload_creates_profile_and_clip(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -134,7 +141,7 @@ async def test_upload_creates_profile_and_clip(db_session: AsyncSession):
 # --- list_voice_profiles ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_list_returns_created_profiles(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -155,7 +162,7 @@ async def test_list_returns_created_profiles(db_session: AsyncSession):
 # --- get_voice_profile ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_get_profile_by_id(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -179,7 +186,7 @@ async def test_get_profile_returns_none_for_missing(db_session: AsyncSession):
 # --- update_voice_profile ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_update_changes_name_and_params(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -200,7 +207,7 @@ async def test_update_changes_name_and_params(db_session: AsyncSession):
 # --- delete_voice_profile ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_delete_removes_profile_and_files(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -226,7 +233,7 @@ async def test_delete_missing_returns_false(db_session: AsyncSession):
 # --- add_clip_to_profile ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_add_clip_increases_count(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -245,7 +252,7 @@ async def test_add_clip_increases_count(db_session: AsyncSession):
 # --- remove_clip_from_profile ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_remove_clip_decreases_count(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -268,7 +275,7 @@ async def test_remove_clip_decreases_count(db_session: AsyncSession):
 # --- assign_voice_to_character / get_character_voice_assignments ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_assign_and_get_assignments(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:
@@ -296,6 +303,7 @@ async def test_assign_and_get_assignments(db_session: AsyncSession):
 # --- _read_audio_bytes via validate_reference_clip ---
 
 
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_read_audio_bytes_with_wav():
     wav = _make_wav(duration=2.0)
@@ -307,7 +315,7 @@ async def test_read_audio_bytes_with_wav():
 # --- _preprocess_reference_clip converts stereo to mono via upload ---
 
 
-@needs_sf_write
+@needs_soundfile
 @pytest.mark.asyncio
 async def test_stereo_converted_to_mono_on_upload(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmp:

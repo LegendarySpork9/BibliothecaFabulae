@@ -8,9 +8,15 @@ import soundfile as sf
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+try:
+    sf.read(io.BytesIO(b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x22\x56\x00\x00\x44\xac\x00\x00\x02\x00\x10\x00data\x00\x00\x00\x00"))
+    _sf_available = True
+except Exception:
+    _sf_available = False
+
 pytestmark = pytest.mark.skipif(
-    not hasattr(sf, "write"),
-    reason="soundfile.write not available (missing libsndfile)",
+    not _sf_available,
+    reason="soundfile not functional (missing libsndfile)",
 )
 
 from backend.core.auth import create_access_token, hash_password
