@@ -1,6 +1,7 @@
 import clsx from "clsx";
-import type { LucideIcon } from "lucide-react";
 import { NavLink, useLocation } from "react-router-dom";
+
+import type { LucideIcon } from "lucide-react";
 
 interface SidebarLinkProps {
   to: string;

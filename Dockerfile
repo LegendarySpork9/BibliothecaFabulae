@@ -8,23 +8,34 @@ COPY frontend/ ./
 RUN npm run build
 
 # Stage 2: Runtime
-FROM python:3.12-slim
+FROM python:3.11-slim
 
 WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libpango-1.0-0 libpangocairo-1.0-0 libgdk-pixbuf-2.0-0 \
     libcairo2 libffi-dev libgobject-2.0-0 \
-    fonts-dejavu-core fonts-liberation && \
+    fonts-dejavu-core fonts-liberation \
+    ffmpeg libsndfile1 unzip curl && \
+    curl -sL https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-linux.zip -o /tmp/vgmstream.zip && \
+    unzip /tmp/vgmstream.zip -d /usr/local/bin/ && \
+    chmod +x /usr/local/bin/vgmstream-cli && \
+    rm /tmp/vgmstream.zip && \
     rm -rf /var/lib/apt/lists/*
 
 COPY Deployments/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && \
-    pip install --no-cache-dir tensorflow-cpu && \
+    pip install --no-cache-dir torch torchaudio torchcodec --index-url https://download.pytorch.org/whl/cpu && \
+    pip install --no-cache-dir "tensorflow-cpu<2.16" && \
+    printf "torch\ntorchaudio\ntransformers<4.45\nnumpy<2\n" > /tmp/cpu-constraints.txt && \
+    pip install --no-cache-dir -c /tmp/cpu-constraints.txt TTS && \
     pip install --no-cache-dir --no-deps booknlp && \
-    pip install --no-cache-dir spacy transformers tokenizers huggingface-hub safetensors && \
+    pip install --no-cache-dir --no-deps demucs && \
+    pip install --no-cache-dir -c /tmp/cpu-constraints.txt dora-search einops julius lameenc openunmix sphn && \
+    pip install --no-cache-dir "transformers>=4.33,<4.45" "numpy<2" "pandas<2" && \
+    pip install --no-cache-dir spacy tokenizers huggingface-hub safetensors && \
     python -m spacy download en_core_web_sm && \
+    rm /tmp/cpu-constraints.txt && \
     python -c "from booknlp.booknlp import BookNLP; BookNLP('en', {'pipeline': 'entity,quote'})" || true
 
 COPY backend/ ./backend/
@@ -40,6 +51,8 @@ RUN useradd --create-home appuser && \
 USER appuser
 
 ENV PYTHONPATH=/app
+ENV COQUI_TOS_AGREED=1
+ENV TORCH_FORCE_WEIGHTS_ONLY_LOAD=0
 
 EXPOSE 8000
 

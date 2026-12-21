@@ -1,9 +1,11 @@
 import {
+  Fingerprint,
   Globe,
   Headphones,
   List,
   Pause,
   Play,
+  RotateCcw,
   Settings,
   SkipBack,
   SkipForward,
@@ -12,8 +14,9 @@ import {
   X,
 } from "lucide-react";
 
-import type { UseTTSReturn } from "../../hooks/useTTS";
 import { VoiceSelector } from "./VoiceSelector";
+
+import type { UseTTSReturn } from "../../hooks/useTTS";
 
 interface TTSControlsProps {
   tts: UseTTSReturn;
@@ -23,7 +26,7 @@ interface TTSControlsProps {
   onRateChange: (rate: number) => void;
   onClose: () => void;
   mode?: "browser" | "server";
-  audioType?: "basic" | "gendered";
+  audioType?: "basic" | "gendered" | "character";
   edgeVoice?: string;
   onEdgeVoiceChange?: (shortName: string) => void;
   onSwitchMode?: () => void;
@@ -63,6 +66,7 @@ export function TTSControls({
 }: TTSControlsProps) {
   const voiceGroups = groupVoicesByLang(tts.availableVoices);
   const isGendered = mode === "server" && audioType === "gendered";
+  const isCharacter = mode === "server" && audioType === "character";
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 bg-gray-800/95 backdrop-blur border border-gray-700 rounded-full px-4 py-2 shadow-lg">
@@ -73,13 +77,17 @@ export function TTSControls({
           title={
             mode === "browser"
               ? "Browser TTS"
-              : isGendered
-                ? "Gendered TTS"
-                : "Server TTS"
+              : isCharacter
+                ? "Character Voices"
+                : isGendered
+                  ? "Gendered TTS"
+                  : "Server TTS"
           }
         >
           {mode === "browser" ? (
             <Globe className="h-4 w-4" />
+          ) : isCharacter ? (
+            <Fingerprint className="h-4 w-4 text-amber-400" />
           ) : isGendered ? (
             <Users className="h-4 w-4 text-purple-400" />
           ) : (
@@ -123,6 +131,14 @@ export function TTSControls({
       </button>
 
       <button
+        onClick={() => { tts.stop(); tts.play(); }}
+        className="p-1.5 rounded-full text-gray-300 hover:text-white hover:bg-gray-700 transition-colors"
+        title="Restart from beginning"
+      >
+        <RotateCcw className="h-4 w-4" />
+      </button>
+
+      <button
         onClick={tts.skipForward}
         className="p-1.5 rounded-full text-gray-300 hover:text-white hover:bg-gray-700 transition-colors"
         title="Next paragraph"
@@ -132,7 +148,9 @@ export function TTSControls({
 
       <div className="w-px h-6 bg-gray-600 mx-1" />
 
-      {isGendered ? (
+      {isCharacter ? (
+        <span className="text-xs text-amber-300 px-2">Character</span>
+      ) : isGendered ? (
         <span className="text-xs text-purple-300 px-2">Gendered</span>
       ) : mode === "server" && edgeVoice && onEdgeVoiceChange ? (
         <VoiceSelector
@@ -173,11 +191,11 @@ export function TTSControls({
         ))}
       </select>
 
-      {isGendered && (
+      {(isGendered || isCharacter) && (
         <>
           <div className="w-px h-6 bg-gray-600 mx-1" />
 
-          {onOpenVoiceConfig && (
+          {isGendered && onOpenVoiceConfig && (
             <button
               onClick={onOpenVoiceConfig}
               className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-gray-700 transition-colors"

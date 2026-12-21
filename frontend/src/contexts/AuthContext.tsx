@@ -9,6 +9,7 @@ import {
 
 import * as authApi from "../api/auth";
 import { setAccessToken } from "../api/client";
+
 import type { HealthResponse } from "../types";
 
 interface AuthContextType {

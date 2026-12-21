@@ -94,7 +94,7 @@ export interface AudioJob {
   chapter_id: number;
   audio_type: string;
   voice_short_name: string;
-  status: "queued" | "generating" | "complete" | "failed";
+  status: "queued" | "generating" | "complete" | "failed" | "queued_gpu";
   status_message: string | null;
   total_paragraphs: number | null;
   completed_paragraphs: number;
@@ -163,4 +163,91 @@ export interface ChapterNlpStatus {
   engine: string;
   error_message: string | null;
   processed_at: string | null;
+}
+
+export interface VoiceProfileClip {
+  id: number;
+  clip_path: string;
+  clip_duration_seconds: number;
+  clip_order: number;
+  original_filename: string | null;
+  created_at: string | null;
+}
+
+export interface VoiceProfile {
+  id: number;
+  name: string;
+  reference_clip_path: string;
+  clip_duration_seconds: number;
+  total_clip_duration: number;
+  clip_count: number;
+  clips: VoiceProfileClip[];
+  source_type: "upload" | "demucs" | "game_extract";
+  source_metadata: string | null;
+  temperature: number;
+  repetition_penalty: number;
+  top_k: number;
+  top_p: number;
+  speed: number;
+  gpt_cond_len: number;
+  cleanup_voice: boolean;
+  seed: number | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface GPUConfig {
+  mode: "disabled" | "local_cpu" | "remote_gpu";
+  worker_url: string | null;
+  api_key: string | null;
+  last_health_check: string | null;
+  last_health_status: string | null;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface GPUHealthResult {
+  status: string;
+  mode: string;
+  error?: string;
+}
+
+export interface GPUJobQueueEntry {
+  id: number;
+  audio_job_id: number;
+  fic_id: number;
+  chapter_id: number;
+  status: string;
+  status_message: string | null;
+  paragraphs_total: number | null;
+  paragraphs_completed: number;
+  voice_profiles_needed: number[];
+  created_at: string | null;
+  completed_at: string | null;
+}
+
+export interface CharacterVoiceAssignment {
+  character_id: number;
+  character_name: string;
+  gender: string | null;
+  voice_profile_id: number | null;
+  voice_profile_name: string | null;
+  fic_count?: number;
+}
+
+export interface CharacterReadiness {
+  gpu_available: boolean;
+  gpu_status: string;
+  mode: string;
+  characters_in_chapter: Array<{
+    character_id: number;
+    name: string;
+    has_voice_profile: boolean;
+    voice_profile_name: string | null;
+    fallback: string | null;
+  }>;
+  profiles_needed: number;
+  profiles_assigned: number;
+  can_generate: boolean;
+  reason?: string;
 }

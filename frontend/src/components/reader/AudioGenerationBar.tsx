@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+
 import type { GenerationStatus } from "../../hooks/useServerTTS";
 
 interface AudioGenerationBarProps {
@@ -47,6 +48,17 @@ export function AudioGenerationBar({
       <div className="w-full bg-green-900/50 border-b border-green-700 px-4 py-2 flex items-center justify-center">
         <span className="text-sm text-green-300 font-medium">
           Audio ready!
+        </span>
+      </div>
+    );
+  }
+
+  if (status === "queued_gpu") {
+    return (
+      <div className="w-full bg-amber-900/50 border-b border-amber-700 px-4 py-2 flex items-center gap-3">
+        <div className="animate-pulse h-2.5 w-2.5 rounded-full bg-amber-500 flex-shrink-0" />
+        <span className="text-sm text-amber-300">
+          {errorMessage || "Waiting for GPU machine..."}
         </span>
       </div>
     );

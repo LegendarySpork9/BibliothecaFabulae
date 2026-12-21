@@ -10,7 +10,7 @@ export interface ReaderSettings {
   ttsRate: number;
   ttsMode: "browser" | "server" | null;
   ttsEdgeVoice: string;
-  ttsAudioType: "basic" | "gendered";
+  ttsAudioType: "basic" | "gendered" | "character";
   ttsGenderedNarrator: string;
   ttsGenderedMale: string;
   ttsGenderedFemale: string;

@@ -79,6 +79,7 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
     _add_job("log_purge", _run_log_purge, "0 4 * * *")
     _add_job("audio_cache_cleanup", _run_audio_cache_cleanup, "0 5 * * *")
     _add_job("audio_preview_cleanup", _run_audio_preview_cleanup, "0 * * * *")
+    _add_job("gpu_queue_processor", _run_gpu_queue_processor, "*/5 * * * *")
 
     logger.info("Scheduler initialised with %d source(s)", len(sources))
 
@@ -227,6 +228,9 @@ async def _run_log_purge() -> None:
             await db.commit()
 
             if purged:
+                from backend.services.system_log_service import create_log
+                await create_log(db, "info", "maintenance", f"Log purge: removed {purged} old entries")
+                await db.commit()
                 logger.info("Daily purge: removed %d old system log entries", purged)
 
         except Exception:
@@ -247,6 +251,9 @@ async def _run_download_cleanup() -> None:
             await db.commit()
 
             if purged:
+                from backend.services.system_log_service import create_log
+                await create_log(db, "info", "maintenance", f"Download cleanup: removed {purged} old jobs")
+                await db.commit()
                 logger.info("Daily purge: removed %d old download jobs", purged)
 
         except Exception:
@@ -254,6 +261,7 @@ async def _run_download_cleanup() -> None:
             logger.exception("Download cleanup job failed")
 
 
+# Scheduled task: removes expired, over-budget, and old preview audio files
 async def _run_audio_cache_cleanup() -> None:
     if _session_factory is None:
         return
@@ -268,6 +276,12 @@ async def _run_audio_cache_cleanup() -> None:
             await db.commit()
 
             if expired or evicted or previews:
+                from backend.services.system_log_service import create_log
+                await create_log(
+                    db, "info", "maintenance",
+                    f"Audio cache cleanup: {expired} expired, {evicted} evicted, {previews} previews removed",
+                )
+                await db.commit()
                 logger.info("Audio cache cleanup: expired %d, evicted %d, previews %d", expired, evicted, previews)
 
         except Exception:
@@ -275,6 +289,30 @@ async def _run_audio_cache_cleanup() -> None:
             logger.exception("Audio cache cleanup failed")
 
 
+# Scheduled task: processes queued GPU synthesis jobs when the worker is online
+async def _run_gpu_queue_processor() -> None:
+    if _session_factory is None:
+        return
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.gpu_service import process_gpu_queue
+
+            processed = await process_gpu_queue(db)
+            await db.commit()
+
+            if processed:
+                from backend.services.system_log_service import create_log
+                await create_log(db, "info", "gpu", f"GPU queue: processed {processed} jobs")
+                await db.commit()
+                logger.info("GPU queue processor: processed %d jobs", processed)
+
+        except Exception:
+            await db.rollback()
+            logger.exception("GPU queue processing failed")
+
+
+# Scheduled task: removes stale voice profile preview audio files
 async def _run_audio_preview_cleanup() -> None:
     if _session_factory is None:
         return

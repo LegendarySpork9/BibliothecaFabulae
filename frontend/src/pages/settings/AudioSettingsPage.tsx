@@ -55,11 +55,13 @@ export function AudioSettingsPage() {
   });
 
   const deleteFicMutation = useMutation({
-    mutationFn: (ficId: number) => deleteFicAudio(ficId),
+    mutationFn: ({ ficId, audioType }: { ficId: number; audioType?: string }) =>
+      deleteFicAudio(ficId, audioType),
     onSuccess: (data) => {
       queryClient.invalidateQueries({ queryKey: ["audio-storage"] });
       queryClient.invalidateQueries({ queryKey: ["audio-cache-summary"] });
       showToast(`Deleted ${data.deleted} cached chapter(s)`, "success");
+      setDeletingFicId(null);
     },
     onError: () => showToast("Failed to delete audio", "error"),
   });
@@ -70,6 +72,7 @@ export function AudioSettingsPage() {
   const [budgetMb, setBudgetMb] = useState<number | null>(null);
   const [ttlDays, setTtlDays] = useState<number | null>(null);
   const [deletingFicId, setDeletingFicId] = useState<number | null>(null);
+  const [confirmDeleteType, setConfirmDeleteType] = useState<string | null>(null);
 
   const effectiveBudget = budgetMb ?? storage?.config.max_budget_mb ?? 5000;
   const effectiveTtl = ttlDays ?? storage?.config.cache_ttl_days ?? 7;
@@ -220,38 +223,86 @@ export function AudioSettingsPage() {
         </div>
       )}
 
-      {deletingFicId !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-sm mx-4 p-6">
-            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
-              Delete Fic Audio
-            </h3>
-            <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
-              Delete all cached audio for &ldquo;
-              {summary?.find((s) => s.fic_id === deletingFicId)?.fic_title ??
-                "this fic"}
-              &rdquo;? This cannot be undone.
-            </p>
-            <div className="flex justify-end gap-3">
+      {deletingFicId !== null && (() => {
+        const ficSummary = summary?.find((s) => s.fic_id === deletingFicId);
+        const types = ficSummary?.audio_types ? Object.keys(ficSummary.audio_types) : [];
+        const ficTitle = ficSummary?.fic_title ?? "this fic";
+
+        if (confirmDeleteType !== null) {
+          const label = confirmDeleteType === "all" ? "all" : `${confirmDeleteType}`;
+          return (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+              <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-sm mx-4 p-6">
+                <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-2">
+                  Confirm Deletion
+                </h3>
+                <p className="text-sm text-gray-600 dark:text-gray-400 mb-6">
+                  Delete {label} cached audio for &ldquo;{ficTitle}&rdquo;? This cannot be undone.
+                </p>
+                <div className="flex justify-end gap-3">
+                  <button
+                    onClick={() => setConfirmDeleteType(null)}
+                    className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+                  >
+                    Back
+                  </button>
+                  <button
+                    onClick={() => {
+                      deleteFicMutation.mutate({
+                        ficId: deletingFicId,
+                        audioType: confirmDeleteType === "all" ? undefined : confirmDeleteType,
+                      });
+                      setConfirmDeleteType(null);
+                    }}
+                    className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        }
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+            <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-sm mx-4 p-6">
+              <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-1">
+                Delete Audio
+              </h3>
+              <p className="text-sm text-gray-600 dark:text-gray-400 mb-5">
+                {ficTitle}
+              </p>
+              <div className="space-y-2 mb-5">
+                <button
+                  onClick={() => setConfirmDeleteType("all")}
+                  className="w-full px-4 py-2.5 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
+                >
+                  Delete All Audio
+                </button>
+                {types.map((type) => (
+                  <button
+                    key={type}
+                    onClick={() => setConfirmDeleteType(type)}
+                    className="w-full px-4 py-2.5 text-sm font-medium text-red-400 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors"
+                  >
+                    Delete {type.charAt(0).toUpperCase() + type.slice(1)} Only
+                    <span className="text-gray-500 ml-1">
+                      ({ficSummary?.audio_types[type]} chapter{ficSummary?.audio_types[type] !== 1 ? "s" : ""})
+                    </span>
+                  </button>
+                ))}
+              </div>
               <button
                 onClick={() => setDeletingFicId(null)}
-                className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-md hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+                className="w-full px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
               >
                 Cancel
               </button>
-              <button
-                onClick={() => {
-                  deleteFicMutation.mutate(deletingFicId);
-                  setDeletingFicId(null);
-                }}
-                className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors"
-              >
-                Delete
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {summary && summary.length > 0 && (
         <div className="rounded-xl bg-white dark:bg-gray-800 shadow-sm border border-gray-200 dark:border-gray-700 p-6">
@@ -271,8 +322,8 @@ export function AudioSettingsPage() {
                   <span className="text-xs text-gray-500 ml-2">
                     {item.chapter_count} chapter
                     {item.chapter_count !== 1 ? "s" : ""}
-                    {item.audio_types && Object.keys(item.audio_types).length > 1
-                      ? ` (${Object.entries(item.audio_types).map(([t, c]) => `${c} ${t}`).join(", ")})`
+                    {item.audio_types && Object.keys(item.audio_types).length > 0
+                      ? ` · ${Object.entries(item.audio_types).map(([t, c]) => `${c} ${t}`).join(", ")}`
                       : ""} ·{" "}
                     {formatBytes(item.total_bytes)}
                   </span>

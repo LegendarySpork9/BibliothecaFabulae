@@ -17,6 +17,8 @@ Self-hosted personal fanfiction archive and reader. Downloads fics from bookmark
 | edge-tts | Text-to-speech |
 | Coqui XTTS v2 | Voice cloning |
 | BookNLP | Dialogue attribution |
+| Demucs | Vocal isolation |
+| PyTorch | ML framework |
 | pytest | Testing |
 
 ## Status

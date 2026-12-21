@@ -32,6 +32,11 @@ import { SystemLogsPage } from "./pages/SystemLogsPage";
 import { CollectionsSettingsPage } from "./pages/settings/CollectionsSettingsPage";
 import { TagsSettingsPage } from "./pages/settings/TagsSettingsPage";
 import { AudioSettingsPage } from "./pages/settings/AudioSettingsPage";
+import { GPUSettingsPage } from "./pages/settings/GPUSettingsPage";
+import { SpeakerAliasesPage } from "./pages/settings/SpeakerAliasesPage";
+import { VoiceProfilesPage } from "./pages/settings/VoiceProfilesPage";
+import { CharactersPage } from "./pages/CharactersPage";
+import { PronunciationPage } from "./pages/settings/PronunciationPage";
 import { SetupWizard } from "./pages/setup/SetupWizard";
 
 const queryClient = new QueryClient({
@@ -81,6 +86,7 @@ function App() {
                   <Route path="/search" element={<SearchPage />} />
                   <Route path="/library/collections" element={<CollectionsPage />} />
                   <Route path="/library/bulk" element={<BulkOperationsPage />} />
+                  <Route path="/characters" element={<CharactersPage />} />
                   <Route path="/library" element={<LibraryPage />} />
                   <Route path="/library/:ficId" element={<FicDetailPage />} />
                   <Route
@@ -111,6 +117,10 @@ function App() {
                     />
                     <Route path="tags" element={<TagsSettingsPage />} />
                     <Route path="audio" element={<AudioSettingsPage />} />
+                    <Route path="gpu" element={<GPUSettingsPage />} />
+                    <Route path="voices" element={<VoiceProfilesPage />} />
+                    <Route path="aliases" element={<SpeakerAliasesPage />} />
+                    <Route path="pronunciation" element={<PronunciationPage />} />
                   </Route>
                   <Route
                     path="/"

@@ -1,3 +1,4 @@
+# Load libraries
 import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -12,6 +13,7 @@ from backend.models.user import User
 router = APIRouter(prefix="/api/audio", tags=["audio"])
 
 
+# Request body for starting audio generation
 class GenerateRequest(BaseModel):
     fic_id: int
     chapter_id: int
@@ -19,12 +21,14 @@ class GenerateRequest(BaseModel):
     audio_type: str = "basic"
 
 
+# Request body for updating audio storage configuration
 class StorageConfigUpdate(BaseModel):
     max_budget_mb: int | None = None
     cache_ttl_days: int | None = None
     favourite_retention_permanent: bool | None = None
 
 
+# Request body for updating gendered voice assignments
 class VoiceConfigUpdate(BaseModel):
     narrator_voice: str | None = None
     male_voice: str | None = None
@@ -32,6 +36,7 @@ class VoiceConfigUpdate(BaseModel):
     unknown_voice: str | None = None
 
 
+# Returns available Edge TTS voices, optionally filtered
 @router.get("/voices")
 async def get_voices(
     locale: str | None = None,
@@ -45,6 +50,7 @@ async def get_voices(
     return voices
 
 
+# Generates and streams a preview MP3 for an Edge TTS voice
 @router.get("/voices/preview/{voice_short_name}")
 async def preview_voice(
     voice_short_name: str,
@@ -65,6 +71,7 @@ async def preview_voice(
     return FileResponse(preview_path, media_type="audio/mpeg")
 
 
+# Starts background audio generation for a chapter
 @router.post("/generate", status_code=status.HTTP_202_ACCEPTED)
 async def generate_audio(
     body: GenerateRequest,
@@ -74,13 +81,17 @@ async def generate_audio(
 ):
     from backend.services.audio_service import run_audio_generation, start_audio_generation
 
-    result = await start_audio_generation(
-        db,
-        fic_id=body.fic_id,
-        chapter_id=body.chapter_id,
-        voice_short_name=body.voice_short_name,
-        audio_type=body.audio_type,
-    )
+    try:
+        result = await start_audio_generation(
+            db,
+            fic_id=body.fic_id,
+            chapter_id=body.chapter_id,
+            voice_short_name=body.voice_short_name,
+            audio_type=body.audio_type,
+        )
+
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     if result.get("status") == "cached":
         return result
@@ -98,6 +109,7 @@ async def generate_audio(
     return result
 
 
+# Returns the current status of an audio generation job
 @router.get("/jobs/{job_id}")
 async def get_job_status(
     job_id: int,
@@ -114,6 +126,7 @@ async def get_job_status(
     return job
 
 
+# Checks if cached audio exists for a chapter and audio type
 @router.get("/cache/{fic_id}/{chapter_id}")
 async def check_chapter_cache(
     fic_id: int,
@@ -137,6 +150,7 @@ async def check_chapter_cache(
     }
 
 
+# Serves a single paragraph's MP3 audio file
 @router.get("/file/{fic_id}/{chapter_id}/{paragraph_index}")
 async def serve_audio_file(
     fic_id: int,
@@ -158,18 +172,21 @@ async def serve_audio_file(
     return FileResponse(file_path, media_type="audio/mpeg")
 
 
+# Deletes all cached audio for a fic, optionally by audio type
 @router.delete("/cache/fic/{fic_id}")
 async def delete_fic_cache(
     fic_id: int,
+    audio_type: str | None = Query(None),
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     from backend.services.audio_service import delete_fic_audio
 
-    deleted = await delete_fic_audio(db, fic_id)
+    deleted = await delete_fic_audio(db, fic_id, audio_type=audio_type)
     return {"success": True, "deleted": deleted}
 
 
+# Deletes cached audio for a specific chapter
 @router.delete("/cache/{fic_id}/{chapter_id}")
 async def delete_chapter_cache(
     fic_id: int,
@@ -184,6 +201,7 @@ async def delete_chapter_cache(
     return {"success": True}
 
 
+# Returns audio storage usage statistics and budget
 @router.get("/storage")
 async def get_storage(
     _user: User = Depends(get_current_user),
@@ -194,6 +212,7 @@ async def get_storage(
     return await get_audio_storage_usage(db)
 
 
+# Updates audio storage budget, TTL, or favourite retention settings
 @router.patch("/storage")
 async def update_storage(
     body: StorageConfigUpdate,
@@ -210,6 +229,7 @@ async def update_storage(
     )
 
 
+# Clears all cached audio across all fics
 @router.delete("/cache")
 async def clear_all_cache(
     _user: User = Depends(get_current_user),
@@ -221,6 +241,7 @@ async def clear_all_cache(
     return {"success": True, "deleted": deleted}
 
 
+# Returns a summary of cached audio grouped by fic
 @router.get("/cache/summary")
 async def get_cache_summary(
     _user: User = Depends(get_current_user),
@@ -231,6 +252,7 @@ async def get_cache_summary(
     return await get_cached_fics_summary(db)
 
 
+# Returns the global gendered voice configuration
 @router.get("/voice-config")
 async def get_global_voice_config(
     _user: User = Depends(get_current_user),
@@ -241,6 +263,7 @@ async def get_global_voice_config(
     return await get_voice_config(db)
 
 
+# Returns the voice configuration for a specific fic
 @router.get("/voice-config/{fic_id}")
 async def get_fic_voice_config(
     fic_id: int,
@@ -252,6 +275,7 @@ async def get_fic_voice_config(
     return await get_voice_config(db, fic_id)
 
 
+# Updates the global gendered voice assignments
 @router.patch("/voice-config")
 async def update_global_voice_config(
     body: VoiceConfigUpdate,
@@ -271,6 +295,7 @@ async def update_global_voice_config(
     return result
 
 
+# Updates the voice assignments for a specific fic
 @router.patch("/voice-config/{fic_id}")
 async def update_fic_voice_config(
     fic_id: int,
@@ -290,3 +315,75 @@ async def update_fic_voice_config(
     )
     await db.commit()
     return result
+
+
+# Returns character voice profile readiness status for a chapter
+@router.get("/character-readiness/{fic_id}/{chapter_id}")
+async def get_character_readiness(
+    fic_id: int,
+    chapter_id: int,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.gpu_service import get_gpu_config, is_character_voice_enabled, is_gpu_available
+    from backend.services.voice_profile_service import get_character_voice_assignments
+
+    gpu_config = await get_gpu_config(db)
+    enabled = await is_character_voice_enabled(db)
+
+    if not enabled:
+        return {
+            "gpu_available": False,
+            "gpu_status": "not_configured",
+            "mode": gpu_config["mode"],
+            "characters_in_chapter": [],
+            "profiles_needed": 0,
+            "profiles_assigned": 0,
+            "can_generate": False,
+            "reason": "not_configured",
+        }
+
+    available = await is_gpu_available(db)
+    assignments = await get_character_voice_assignments(db, fic_id=fic_id)
+
+    characters = []
+    profiles_assigned = 0
+    profiles_needed = len(assignments)
+
+    for a in assignments:
+        has_profile = a["voice_profile_id"] is not None
+
+        if has_profile:
+            profiles_assigned += 1
+
+        fallback = None
+
+        if not has_profile:
+            gender = (a.get("gender") or "").lower()
+
+            if gender == "male":
+                fallback = "male_dialogue"
+
+            elif gender == "female":
+                fallback = "female_dialogue"
+                
+            else:
+                fallback = "unknown_dialogue"
+
+        characters.append({
+            "character_id": a["character_id"],
+            "name": a["character_name"],
+            "has_voice_profile": has_profile,
+            "voice_profile_name": a.get("voice_profile_name"),
+            "fallback": fallback,
+        })
+
+    return {
+        "gpu_available": available,
+        "gpu_status": gpu_config["last_health_status"] or ("online" if gpu_config["mode"] == "local_cpu" else "unknown"),
+        "mode": gpu_config["mode"],
+        "characters_in_chapter": characters,
+        "profiles_needed": profiles_needed,
+        "profiles_assigned": profiles_assigned,
+        "can_generate": available,
+    }

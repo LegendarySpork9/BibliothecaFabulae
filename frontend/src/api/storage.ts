@@ -1,6 +1,6 @@
-import type { StorageInfo, StorageWarning } from "../types";
-
 import client from "./client";
+
+import type { StorageInfo, StorageWarning } from "../types";
 
 export async function getStorageInfo(): Promise<StorageInfo> {
   const response = await client.get("/storage");

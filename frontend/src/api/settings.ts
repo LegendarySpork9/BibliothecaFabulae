@@ -1,6 +1,6 @@
-import type { AppSettings, User } from "../types";
-
 import client from "./client";
+
+import type { AppSettings, User } from "../types";
 
 export async function getSettings(): Promise<AppSettings> {
   const response = await client.get("/settings");

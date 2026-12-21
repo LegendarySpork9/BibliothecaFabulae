@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
 import { Navigate } from "react-router-dom";
 
 import { useAuth } from "../../hooks/useAuth";
+
+import type { ReactNode } from "react";
 
 export function SetupGuard({ children }: { children: ReactNode }) {
   const { isLoading, requiresSetup } = useAuth();

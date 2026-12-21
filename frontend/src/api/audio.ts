@@ -1,9 +1,11 @@
 import client from "./client";
+
 import type {
   AudioCacheInfo,
   AudioCacheSummary,
   AudioJob,
   AudioStorageInfo,
+  CharacterReadiness,
   EdgeTTSVoice,
 } from "../types";
 
@@ -65,8 +67,13 @@ export async function getAudioFileBlob(
   return response.data;
 }
 
-export async function deleteFicAudio(ficId: number): Promise<{ deleted: number }> {
-  const response = await client.delete(`/audio/cache/fic/${ficId}`);
+export async function deleteFicAudio(
+  ficId: number,
+  audioType?: string,
+): Promise<{ deleted: number }> {
+  const response = await client.delete(`/audio/cache/fic/${ficId}`, {
+    params: audioType ? { audio_type: audioType } : undefined,
+  });
   return response.data;
 }
 
@@ -100,5 +107,15 @@ export async function clearAllAudioCache(): Promise<{ deleted: number }> {
 
 export async function getAudioCacheSummary(): Promise<AudioCacheSummary[]> {
   const response = await client.get("/audio/cache/summary");
+  return response.data;
+}
+
+export async function getCharacterReadiness(
+  ficId: number,
+  chapterId: number,
+): Promise<CharacterReadiness> {
+  const response = await client.get(
+    `/audio/character-readiness/${ficId}/${chapterId}`,
+  );
   return response.data;
 }

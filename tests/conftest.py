@@ -27,6 +27,8 @@ import backend.models.saved_filter  # noqa: F401
 import backend.models.system_log  # noqa: F401
 import backend.models.audio  # noqa: F401
 import backend.models.dialogue  # noqa: F401
+import backend.models.gpu_config  # noqa: F401
+import backend.models.voice_profile  # noqa: F401
 from backend.core.database import get_db
 from backend.models.base import Base
 
