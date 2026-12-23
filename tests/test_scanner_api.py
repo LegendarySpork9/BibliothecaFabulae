@@ -298,7 +298,7 @@ async def test_archive_discovery_endpoint(client: AsyncClient, db_session: Async
     db_session.add(d)
     await db_session.flush()
 
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
+    with patch("backend.services.import_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
         mock_import.return_value = {"fic_id": 42, "title": "Test Fic"}
 
         resp = await client.post(
@@ -319,7 +319,7 @@ async def test_bulk_archive_endpoint(client: AsyncClient, db_session: AsyncSessi
     db_session.add_all([d1, d2])
     await db_session.flush()
 
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
+    with patch("backend.services.import_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
         mock_import.return_value = {"fic_id": 99, "title": "Fic"}
 
         resp = await client.post(

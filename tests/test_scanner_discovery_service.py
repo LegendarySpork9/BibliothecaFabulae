@@ -72,23 +72,20 @@ def _add_scanner_data(db_path: str, tag: str, work_ids: list[int]) -> None:
 
 @pytest.mark.asyncio
 async def test_poll_no_config(db_session: AsyncSession):
-    settings = Settings(id=1, storage_path="/data", setup_complete=True)
-    db_session.add(settings)
-    await db_session.flush()
-
-    count = await poll_scanner_for_new_works(db_session)
+    with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=None):
+        count = await poll_scanner_for_new_works(db_session)
     assert count == 0
 
 
 @pytest.mark.asyncio
 async def test_poll_json_mode(db_session: AsyncSession):
     with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-        json.dump({"storage": {"mode": "json"}, "ao3": {"username": "u", "password": "p"}, "relationships": [], "smtp": {"host": "h", "port": 587, "username": "u", "password": "p"}, "email": {"from_address": "a", "to_address": "b"}}, f)
+        json.dump({"storage": {"mode": "json"}, "relationships": []}, f)
         config_path = f.name
 
     try:
-        await _setup_with_config(db_session, config_path)
-        count = await poll_scanner_for_new_works(db_session)
+        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+            count = await poll_scanner_for_new_works(db_session)
         assert count == 0
     finally:
         os.unlink(config_path)
@@ -106,15 +103,11 @@ async def test_poll_finds_new_works(db_session: AsyncSession):
         with open(config_path, "w") as f:
             json.dump({
                 "storage": {"mode": "sqlite", "sqlite_path": scanner_db_path},
-                "ao3": {"username": "u", "password": "p"},
                 "relationships": [],
-                "smtp": {"host": "h", "port": 587, "username": "u", "password": "p"},
-                "email": {"from_address": "a", "to_address": "b"},
             }, f)
 
-        await _setup_with_config(db_session, config_path)
-
-        count = await poll_scanner_for_new_works(db_session)
+        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+            count = await poll_scanner_for_new_works(db_session)
         assert count == 3
 
         result = await db_session.execute(select(ScannerDiscovery))
@@ -142,15 +135,11 @@ async def test_poll_no_duplicates(db_session: AsyncSession):
         with open(config_path, "w") as f:
             json.dump({
                 "storage": {"mode": "sqlite", "sqlite_path": scanner_db_path},
-                "ao3": {"username": "u", "password": "p"},
                 "relationships": [],
-                "smtp": {"host": "h", "port": 587, "username": "u", "password": "p"},
-                "email": {"from_address": "a", "to_address": "b"},
             }, f)
 
-        await _setup_with_config(db_session, config_path)
-
-        count1 = await poll_scanner_for_new_works(db_session)
+        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+            count1 = await poll_scanner_for_new_works(db_session)
         assert count1 == 2
 
         _add_scanner_data(scanner_db_path, "ao3:A/B", [300])
@@ -162,7 +151,8 @@ async def test_poll_no_duplicates(db_session: AsyncSession):
         state.last_seen_work_count = 2
         await db_session.flush()
 
-        count2 = await poll_scanner_for_new_works(db_session)
+        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+            count2 = await poll_scanner_for_new_works(db_session)
         assert count2 == 1
 
         result = await db_session.execute(select(ScannerDiscovery))
@@ -688,63 +678,6 @@ def test_is_poll_running():
 
 # Test that archive_discovery marks discovery as archived
 @pytest.mark.asyncio
-async def test_archive_discovery(db_session: AsyncSession):
-    d = ScannerDiscovery(
-        scanner_tag="ao3:Tag", source_site="ao3", source_id="1",
-        source_url="https://archiveofourown.org/works/1",
-        enrichment_status="enriched", title="Test Fic",
-    )
-    db_session.add(d)
-    await db_session.flush()
-
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
-        mock_import.return_value = {"fic_id": 42, "title": "Test Fic"}
-        result = await archive_discovery(db_session, d.id)
-
-    assert result["fic_id"] == 42
-
-    refreshed = await db_session.execute(
-        select(ScannerDiscovery).where(ScannerDiscovery.id == d.id)
-    )
-    assert refreshed.scalar_one().is_archived is True
-
-
-# Test that archive_discovery raises ValueError for missing discovery
-@pytest.mark.asyncio
-async def test_archive_discovery_not_found(db_session: AsyncSession):
-    with pytest.raises(ValueError, match="Discovery not found"):
-        await archive_discovery(db_session, 99999)
-
-
-# Test that bulk_archive archives multiple discoveries
-@pytest.mark.asyncio
-async def test_bulk_archive(db_session: AsyncSession):
-    d1 = ScannerDiscovery(scanner_tag="ao3:T", source_site="ao3", source_id="1", source_url="u1", enrichment_status="enriched")
-    d2 = ScannerDiscovery(scanner_tag="ao3:T", source_site="ao3", source_id="2", source_url="u2", enrichment_status="enriched")
-    db_session.add_all([d1, d2])
-    await db_session.flush()
-
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
-        mock_import.return_value = {"fic_id": 99, "title": "Fic"}
-        result = await bulk_archive(db_session, [d1.id, d2.id])
-
-    assert result["archived"] == 2
-    assert len(result["errors"]) == 0
-
-
-# Test that bulk_dismiss dismisses multiple discoveries
-@pytest.mark.asyncio
-async def test_bulk_dismiss(db_session: AsyncSession):
-    d1 = ScannerDiscovery(scanner_tag="ao3:T", source_site="ao3", source_id="1", source_url="u1")
-    d2 = ScannerDiscovery(scanner_tag="ao3:T", source_site="ao3", source_id="2", source_url="u2")
-    db_session.add_all([d1, d2])
-    await db_session.flush()
-
-    result = await bulk_dismiss(db_session, [d1.id, d2.id])
-    assert result["dismissed"] == 2
-
-
-@pytest.mark.asyncio
 async def test_fetch_work_metadata_unknown_site():
     result = await _fetch_work_metadata("unknownsite", "1", "https://example.com")
     assert result is None
@@ -764,7 +697,7 @@ async def test_archive_discovery_success(db_session: AsyncSession):
     db_session.add(d)
     await db_session.flush()
 
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
+    with patch("backend.services.import_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
         mock_import.return_value = {"fic_id": 42, "title": "Test Fic"}
 
         result = await archive_discovery(db_session, d.id)
@@ -812,7 +745,7 @@ async def test_bulk_archive_success(db_session: AsyncSession):
     db_session.add_all([d1, d2])
     await db_session.flush()
 
-    with patch("backend.services.scanner_discovery_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
+    with patch("backend.services.import_service.import_fic_from_url", new_callable=AsyncMock) as mock_import:
         mock_import.return_value = {"fic_id": 99, "title": "Fic"}
 
         result = await bulk_archive(db_session, [d1.id, d2.id])
