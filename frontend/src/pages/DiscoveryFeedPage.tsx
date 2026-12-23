@@ -111,22 +111,39 @@ export function DiscoveryFeedPage() {
     setSelectedIds(new Set());
   };
 
+  const [archivingIds, setArchivingIds] = useState<Set<number>>(new Set());
+  const [dismissingIds, setDismissingIds] = useState<Set<number>>(new Set());
+
   const handleArchive = async (id: number) => {
+    setArchivingIds((prev) => new Set(prev).add(id));
     try {
       await archiveDiscovery(id);
       showToast("Work archived to library", "success");
-      invalidate();
     } catch {
       showToast("Failed to archive", "error");
+    } finally {
+      setArchivingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        if (next.size === 0) invalidate();
+        return next;
+      });
     }
   };
 
   const handleDismiss = async (id: number) => {
+    setDismissingIds((prev) => new Set(prev).add(id));
     try {
       await dismissDiscovery(id);
-      invalidate();
     } catch {
       showToast("Failed to dismiss", "error");
+    } finally {
+      setDismissingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        if (next.size === 0) invalidate();
+        return next;
+      });
     }
   };
 
@@ -363,8 +380,8 @@ export function DiscoveryFeedPage() {
               selected={selectedIds.has(d.id)}
               onSelect={toggleSelect}
               isPolling={isPolling}
-              bulkArchiving={bulkArchivingIds.has(d.id)}
-              bulkDismissing={bulkDismissingIds.has(d.id)}
+              bulkArchiving={bulkArchivingIds.has(d.id) || archivingIds.has(d.id)}
+              bulkDismissing={bulkDismissingIds.has(d.id) || dismissingIds.has(d.id)}
             />
           ))}
         </div>

@@ -384,6 +384,132 @@ async def get_fic(db: AsyncSession, fic_id: int) -> dict:
     }
 
 
+def _build_fic_conditions(
+    source_site: str | None = None,
+    is_complete: bool | None = None,
+    is_favourite: bool | None = None,
+    is_source_available: bool | None = None,
+    import_method: str | None = None,
+    text_search: str | None = None,
+    author_ids: list[int] | None = None,
+    fandom_ids: list[int] | None = None,
+    relationship_ids: list[int] | None = None,
+    character_ids: list[int] | None = None,
+    tag_ids: list[int] | None = None,
+    rating: str | None = None,
+    warnings: str | None = None,
+    categories: str | None = None,
+    reading_status: str | None = None,
+    collection_id: int | None = None,
+    bookmark_rec: bool | None = None,
+) -> list:
+    from sqlalchemy import exists, and_
+    from backend.models.fandom import fic_fandoms
+    from backend.models.relationship import fic_relationships
+    from backend.models.character import FicCharacter
+    from backend.models.collection import fic_collections
+
+    conditions = []
+
+    if source_site:
+        conditions.append(Fic.source_site == source_site)
+
+    if is_complete is not None:
+        conditions.append(Fic.is_complete == is_complete)
+
+    if is_favourite is not None:
+        conditions.append(Fic.is_favourite == is_favourite)
+
+    if is_source_available is not None:
+        conditions.append(Fic.is_source_available == is_source_available)
+
+    if import_method:
+        conditions.append(Fic.import_method == import_method)
+
+    if text_search:
+        term = f"%{text_search}%"
+        author_match = exists(
+            select(1).select_from(fic_authors.join(Author)).where(
+                and_(fic_authors.c.fic_id == Fic.id, Author.name.ilike(term))
+            )
+        )
+        conditions.append(Fic.title.ilike(term) | Fic.summary.ilike(term) | author_match)
+
+    if author_ids:
+        conditions.append(exists(
+            select(1).where(
+                and_(fic_authors.c.fic_id == Fic.id, fic_authors.c.author_id.in_(author_ids))
+            )
+        ))
+
+    if fandom_ids:
+        conditions.append(exists(
+            select(1).where(
+                and_(fic_fandoms.c.fic_id == Fic.id, fic_fandoms.c.fandom_id.in_(fandom_ids))
+            )
+        ))
+
+    if relationship_ids:
+        conditions.append(exists(
+            select(1).where(
+                and_(fic_relationships.c.fic_id == Fic.id, fic_relationships.c.relationship_id.in_(relationship_ids))
+            )
+        ))
+
+    if character_ids:
+        conditions.append(exists(
+            select(1).where(
+                and_(FicCharacter.fic_id == Fic.id, FicCharacter.character_id.in_(character_ids))
+            )
+        ))
+
+    if tag_ids:
+        conditions.append(exists(
+            select(1).where(
+                and_(fic_tags.c.fic_id == Fic.id, fic_tags.c.tag_id.in_(tag_ids))
+            )
+        ))
+
+    if rating:
+        conditions.append(Fic.rating == rating)
+
+    if warnings:
+        conditions.append(Fic.warnings.ilike(f"%{warnings}%"))
+
+    if categories:
+        conditions.append(Fic.categories.ilike(f"%{categories}%"))
+
+    if reading_status:
+        conditions.append(Fic.reading_status == reading_status)
+
+    if collection_id is not None:
+        conditions.append(exists(
+            select(1).where(
+                and_(fic_collections.c.fic_id == Fic.id, fic_collections.c.collection_id == collection_id)
+            )
+        ))
+
+    if bookmark_rec is not None:
+        conditions.append(Fic.bookmark_rec == bookmark_rec)
+
+    return conditions
+
+
+# Returns the count of fics matching the given filter criteria
+async def count_matching_fics(
+    db: AsyncSession,
+    **filter_kwargs,
+) -> int:
+    conditions = _build_fic_conditions(**filter_kwargs)
+    query = select(func.count(Fic.id))
+
+    for condition in conditions:
+        query = query.where(condition)
+
+    result = await db.execute(query)
+    return result.scalar() or 0
+
+
 # Returns a paginated list of fics with optional filtering and sorting
 async def get_fics(
     db: AsyncSession,
@@ -408,100 +534,32 @@ async def get_fics(
     limit: int = 50,
     offset: int = 0,
 ) -> dict:
-    from sqlalchemy import exists, and_
-    from backend.models.fandom import Fandom, fic_fandoms
-    from backend.models.relationship import Relationship as RelModel, fic_relationships
-    from backend.models.character import FicCharacter
-    from backend.models.collection import fic_collections
+    conditions = _build_fic_conditions(
+        source_site=source_site,
+        is_complete=is_complete,
+        is_favourite=is_favourite,
+        is_source_available=is_source_available,
+        import_method=import_method,
+        text_search=text_search,
+        author_ids=author_ids,
+        fandom_ids=fandom_ids,
+        relationship_ids=relationship_ids,
+        character_ids=character_ids,
+        tag_ids=tag_ids,
+        rating=rating,
+        warnings=warnings,
+        categories=categories,
+        reading_status=reading_status,
+        collection_id=collection_id,
+        bookmark_rec=bookmark_rec,
+    )
 
     query = select(Fic)
     count_query = select(func.count(Fic.id))
 
-    def _apply(condition):
-        nonlocal query, count_query
+    for condition in conditions:
         query = query.where(condition)
         count_query = count_query.where(condition)
-
-    if source_site:
-        _apply(Fic.source_site == source_site)
-
-    if is_complete is not None:
-        _apply(Fic.is_complete == is_complete)
-
-    if is_favourite is not None:
-        _apply(Fic.is_favourite == is_favourite)
-
-    if is_source_available is not None:
-        _apply(Fic.is_source_available == is_source_available)
-
-    if import_method:
-        _apply(Fic.import_method == import_method)
-
-    if text_search:
-        term = f"%{text_search}%"
-        author_match = exists(
-            select(1).select_from(fic_authors.join(Author)).where(
-                and_(fic_authors.c.fic_id == Fic.id, Author.name.ilike(term))
-            )
-        )
-        _apply(Fic.title.ilike(term) | Fic.summary.ilike(term) | author_match)
-
-    if author_ids:
-        _apply(exists(
-            select(1).where(
-                and_(fic_authors.c.fic_id == Fic.id, fic_authors.c.author_id.in_(author_ids))
-            )
-        ))
-
-    if fandom_ids:
-        _apply(exists(
-            select(1).where(
-                and_(fic_fandoms.c.fic_id == Fic.id, fic_fandoms.c.fandom_id.in_(fandom_ids))
-            )
-        ))
-
-    if relationship_ids:
-        _apply(exists(
-            select(1).where(
-                and_(fic_relationships.c.fic_id == Fic.id, fic_relationships.c.relationship_id.in_(relationship_ids))
-            )
-        ))
-
-    if character_ids:
-        _apply(exists(
-            select(1).where(
-                and_(FicCharacter.fic_id == Fic.id, FicCharacter.character_id.in_(character_ids))
-            )
-        ))
-
-    if tag_ids:
-        _apply(exists(
-            select(1).where(
-                and_(fic_tags.c.fic_id == Fic.id, fic_tags.c.tag_id.in_(tag_ids))
-            )
-        ))
-
-    if rating:
-        _apply(Fic.rating == rating)
-
-    if warnings:
-        _apply(Fic.warnings.ilike(f"%{warnings}%"))
-
-    if categories:
-        _apply(Fic.categories.ilike(f"%{categories}%"))
-
-    if reading_status:
-        _apply(Fic.reading_status == reading_status)
-
-    if collection_id is not None:
-        _apply(exists(
-            select(1).where(
-                and_(fic_collections.c.fic_id == Fic.id, fic_collections.c.collection_id == collection_id)
-            )
-        ))
-
-    if bookmark_rec is not None:
-        _apply(Fic.bookmark_rec == bookmark_rec)
 
     first_author_name = (
         select(func.min(Author.name))

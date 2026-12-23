@@ -619,3 +619,187 @@ async def test_create_collection_default_favourite(db_session: AsyncSession):
     result = await create_collection(db_session, "Fav Test")
 
     assert result["is_favourite"] is False
+
+
+# --- Smart collection tests ---
+
+
+@pytest.mark.asyncio
+async def test_create_smart_collection(db_session: AsyncSession):
+    import json
+
+    rule = json.dumps({"is_complete": "true", "rating": "Explicit"})
+    result = await create_collection(
+        db_session, "Smart Test", "Auto fics", collection_type="smart", filter_rule=rule
+    )
+
+    assert result["collection_type"] == "smart"
+    assert result["filter_rule"] is not None
+    assert result["name"] == "Smart Test"
+    assert result["description"] == "Auto fics"
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_dynamic_fic_count(db_session: AsyncSession):
+    import json
+
+    fic1 = await _make_fic(db_session, source_id="s1", title="Complete Fic", word_count=10000)
+    fic1.is_complete = True
+    fic1.rating = "Explicit"
+    await db_session.flush()
+
+    fic2 = await _make_fic(db_session, source_id="s2", title="Incomplete Fic", word_count=5000)
+    fic2.is_complete = False
+    fic2.rating = "Explicit"
+    await db_session.flush()
+
+    rule = json.dumps({"is_complete": "true", "rating": "Explicit"})
+    col = await create_collection(db_session, "Smart Count", collection_type="smart", filter_rule=rule)
+
+    assert col["fic_count"] == 1
+
+    detail = await get_collection(db_session, col["id"])
+    assert detail["fic_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_get_fics(db_session: AsyncSession):
+    import json
+
+    fic1 = await _make_fic_with_author(db_session, source_id="sf1", title="Match A")
+    fic_obj = await db_session.get(Fic, fic1.id)
+    fic_obj.is_complete = True
+    await db_session.flush()
+
+    fic2 = await _make_fic_with_author(db_session, source_id="sf2", title="No Match")
+    fic_obj2 = await db_session.get(Fic, fic2.id)
+    fic_obj2.is_complete = False
+    await db_session.flush()
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Smart Fics", collection_type="smart", filter_rule=rule)
+
+    fics = await get_collection_fics(db_session, col_result["id"])
+
+    assert fics["total"] == 1
+    assert fics["items"][0]["title"] == "Match A"
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_add_fic_blocked(db_session: AsyncSession):
+    import json
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Guard Add", collection_type="smart", filter_rule=rule)
+    fic = await _make_fic(db_session, source_id="g1")
+
+    with pytest.raises(ValueError, match="Cannot manually add fics to a smart collection"):
+        await add_fic_to_collection(db_session, col_result["id"], fic.id)
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_remove_fic_blocked(db_session: AsyncSession):
+    import json
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Guard Remove", collection_type="smart", filter_rule=rule)
+    fic = await _make_fic(db_session, source_id="g2")
+
+    with pytest.raises(ValueError, match="Cannot manually remove fics from a smart collection"):
+        await remove_fic_from_collection(db_session, col_result["id"], fic.id)
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_update_filter_rule(db_session: AsyncSession):
+    import json
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Update Rule", collection_type="smart", filter_rule=rule)
+
+    new_rule = json.dumps({"is_complete": "false"})
+    updated = await update_collection(db_session, col_result["id"], filter_rule=new_rule)
+
+    assert updated["filter_rule"] == new_rule
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_update_rule_ignored_for_user(db_session: AsyncSession):
+    import json
+
+    col_result = await create_collection(db_session, "User Col Rule")
+
+    updated = await update_collection(
+        db_session, col_result["id"], filter_rule=json.dumps({"is_complete": "true"})
+    )
+
+    assert updated["filter_rule"] is None
+
+
+@pytest.mark.asyncio
+async def test_list_collections_includes_smart(db_session: AsyncSession):
+    import json
+
+    await _make_collection(db_session, name="Regular")
+    rule = json.dumps({"is_complete": "true"})
+    smart_col = Collection(name="Smart One", collection_type="smart", filter_rule=rule)
+    db_session.add(smart_col)
+    await db_session.flush()
+
+    result = await list_collections(db_session)
+
+    types = {c["name"]: c["collection_type"] for c in result}
+    assert types["Regular"] == "user"
+    assert types["Smart One"] == "smart"
+
+
+@pytest.mark.asyncio
+async def test_list_smart_collections_by_type(db_session: AsyncSession):
+    import json
+
+    await _make_collection(db_session, name="Regular2")
+    rule = json.dumps({"is_complete": "true"})
+    smart_col = Collection(name="Smart Two", collection_type="smart", filter_rule=rule)
+    db_session.add(smart_col)
+    await db_session.flush()
+
+    smart_only = await list_collections(db_session, collection_type="smart")
+
+    names = [c["name"] for c in smart_only]
+    assert "Smart Two" in names
+    assert "Regular2" not in names
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_get_fics_pagination(db_session: AsyncSession):
+    import json
+
+    for i in range(5):
+        fic = await _make_fic(db_session, source_id=f"pg{i}", title=f"Paginate {i}")
+        fic_obj = await db_session.get(Fic, fic.id)
+        fic_obj.is_complete = True
+        await db_session.flush()
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Smart Page", collection_type="smart", filter_rule=rule)
+
+    page1 = await get_collection_fics(db_session, col_result["id"], limit=2, offset=0)
+    page2 = await get_collection_fics(db_session, col_result["id"], limit=2, offset=2)
+
+    assert page1["total"] == 5
+    assert len(page1["items"]) == 2
+    assert len(page2["items"]) == 2
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_delete(db_session: AsyncSession):
+    import json
+
+    rule = json.dumps({"is_complete": "true"})
+    col_result = await create_collection(db_session, "Delete Smart", collection_type="smart", filter_rule=rule)
+
+    result = await delete_collection(db_session, col_result["id"])
+
+    assert result == {"success": True}
+
+    with pytest.raises(ValueError, match="Collection not found"):
+        await get_collection(db_session, col_result["id"])

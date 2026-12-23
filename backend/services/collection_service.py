@@ -14,6 +14,41 @@ logger = logging.getLogger(__name__)
 _series_scrape_cache: dict[int, float] = {}
 SERIES_SCRAPE_TTL = 3600
 
+VALID_FILTER_KEYS = {
+    "text_search", "source_site", "author_ids", "fandom_ids",
+    "relationship_ids", "character_ids", "tag_ids", "rating",
+    "warnings", "categories", "is_complete", "is_source_available",
+    "reading_status", "import_method", "bookmark_rec",
+}
+
+BOOL_FIELDS = {"is_complete", "is_source_available", "bookmark_rec"}
+LIST_FIELDS = {"author_ids", "fandom_ids", "relationship_ids", "character_ids", "tag_ids"}
+
+
+def _parse_filter_rule(filter_rule: str) -> dict:
+    data = json.loads(filter_rule)
+    kwargs: dict = {}
+
+    for key, value in data.items():
+        if key not in VALID_FILTER_KEYS:
+            continue
+
+        if key in BOOL_FIELDS:
+            if isinstance(value, bool):
+                kwargs[key] = value
+
+            elif isinstance(value, str) and value in ("true", "false"):
+                kwargs[key] = value == "true"
+
+        elif key in LIST_FIELDS:
+            if isinstance(value, list) and value:
+                kwargs[key] = [int(v) for v in value]
+
+        elif isinstance(value, str) and value:
+            kwargs[key] = value
+
+    return kwargs
+
 
 # Returns all collections, optionally filtered by type
 async def list_collections(
@@ -31,12 +66,18 @@ async def list_collections(
     items = []
 
     for col in collections:
-        count_result = await db.execute(
-            select(func.count()).select_from(fic_collections).where(
-                fic_collections.c.collection_id == col.id
+        if col.collection_type == "smart" and col.filter_rule:
+            from backend.services.fic_service import count_matching_fics
+            filter_kwargs = _parse_filter_rule(col.filter_rule)
+            fic_count = await count_matching_fics(db, **filter_kwargs)
+
+        else:
+            count_result = await db.execute(
+                select(func.count()).select_from(fic_collections).where(
+                    fic_collections.c.collection_id == col.id
+                )
             )
-        )
-        fic_count = count_result.scalar()
+            fic_count = count_result.scalar()
 
         items.append({
             "id": col.id,
@@ -48,6 +89,7 @@ async def list_collections(
             "source_id": col.source_id,
             "source_url": col.source_url,
             "metadata": json.loads(col.metadata_json) if col.metadata_json else None,
+            "filter_rule": col.filter_rule,
             "fic_count": fic_count,
             "cover_image_url": f"/api/collections/{col.id}/cover" if col.cover_image_path else None,
             "is_favourite": col.is_favourite,
@@ -67,33 +109,40 @@ async def get_collection(db: AsyncSession, collection_id: int) -> dict:
     if col is None:
         raise ValueError("Collection not found")
 
-    stats_result = await db.execute(
-        select(
-            func.count(fic_collections.c.fic_id),
-            func.sum(Fic.word_count),
-            func.max(fic_collections.c.added_at),
-        )
-        .join(Fic, Fic.id == fic_collections.c.fic_id)
-        .where(fic_collections.c.collection_id == col.id)
-    )
-    stats_row = stats_result.one()
-    fic_count = stats_row[0] or 0
-    total_words = stats_row[1] or 0
-    last_added = stats_row[2]
-
     metadata = json.loads(col.metadata_json) if col.metadata_json else None
 
-    if col.collection_type == "user":
-        metadata = metadata or {}
-        metadata["word_count"] = total_words
-        metadata["work_count"] = fic_count
+    if col.collection_type == "smart" and col.filter_rule:
+        from backend.services.fic_service import count_matching_fics
+        filter_kwargs = _parse_filter_rule(col.filter_rule)
+        fic_count = await count_matching_fics(db, **filter_kwargs)
+        total_words = 0
 
-        if col.created_at:
-            metadata["date_begun"] = col.created_at.isoformat()[:10]
+    else:
+        stats_result = await db.execute(
+            select(
+                func.count(fic_collections.c.fic_id),
+                func.sum(Fic.word_count),
+                func.max(fic_collections.c.added_at),
+            )
+            .join(Fic, Fic.id == fic_collections.c.fic_id)
+            .where(fic_collections.c.collection_id == col.id)
+        )
+        stats_row = stats_result.one()
+        fic_count = stats_row[0] or 0
+        total_words = stats_row[1] or 0
+        last_added = stats_row[2]
 
-        if last_added:
-            la = last_added if isinstance(last_added, str) else last_added.isoformat()
-            metadata["date_updated"] = la[:10]
+        if col.collection_type == "user":
+            metadata = metadata or {}
+            metadata["word_count"] = total_words
+            metadata["work_count"] = fic_count
+
+            if col.created_at:
+                metadata["date_begun"] = col.created_at.isoformat()[:10]
+
+            if last_added:
+                la = last_added if isinstance(last_added, str) else last_added.isoformat()
+                metadata["date_updated"] = la[:10]
 
     return {
         "id": col.id,
@@ -105,26 +154,41 @@ async def get_collection(db: AsyncSession, collection_id: int) -> dict:
         "source_id": col.source_id,
         "source_url": col.source_url,
         "metadata": metadata if metadata else None,
+        "filter_rule": col.filter_rule,
         "fic_count": fic_count,
         "is_favourite": col.is_favourite,
         "created_at": col.created_at.isoformat() if col.created_at else None,
     }
 
 
-# Creates a new user collection
+# Creates a new user or smart collection
 async def create_collection(
     db: AsyncSession,
     name: str,
     description: str | None = None,
+    collection_type: str = "user",
+    filter_rule: str | None = None,
 ) -> dict:
-    logger.info("Creating collection: \"%s\"", name)
-    col = Collection(name=name, description=description, collection_type="user")
+    logger.info("Creating %s collection: \"%s\"", collection_type, name)
+    col = Collection(
+        name=name,
+        description=description,
+        collection_type=collection_type,
+        filter_rule=filter_rule,
+    )
     db.add(col)
     await db.flush()
 
+    fic_count = 0
+    
+    if collection_type == "smart" and filter_rule:
+        from backend.services.fic_service import count_matching_fics
+        filter_kwargs = _parse_filter_rule(filter_rule)
+        fic_count = await count_matching_fics(db, **filter_kwargs)
+
     try:
         from backend.services.system_log_service import create_log
-        await create_log(db, "info", "collection", f"Collection created: \"{name}\"")
+        await create_log(db, "info", "collection", f"Collection created: \"{name}\" ({collection_type})")
 
     except Exception:
         pass
@@ -139,18 +203,20 @@ async def create_collection(
         "source_id": None,
         "source_url": None,
         "metadata": None,
-        "fic_count": 0,
+        "filter_rule": col.filter_rule,
+        "fic_count": fic_count,
         "is_favourite": col.is_favourite,
         "created_at": col.created_at.isoformat() if col.created_at else None,
     }
 
 
-# Updates a collection's name and/or description
+# Updates a collection's name, description, and/or filter rule
 async def update_collection(
     db: AsyncSession,
     collection_id: int,
     name: str | None = None,
     description: str | None = None,
+    filter_rule: str | None = None,
 ) -> dict:
     result = await db.execute(
         select(Collection).where(Collection.id == collection_id)
@@ -165,6 +231,10 @@ async def update_collection(
 
     if description is not None:
         col.description = description
+
+    if filter_rule is not None and col.collection_type == "smart":
+        col.filter_rule = filter_rule
+        logger.info("Updated filter rule for smart collection \"%s\" (id=%d)", col.name, collection_id)
 
     await db.flush()
 
@@ -340,9 +410,14 @@ async def add_fic_to_collection(
     col_result = await db.execute(
         select(Collection).where(Collection.id == collection_id)
     )
+    col = col_result.scalar_one_or_none()
 
-    if col_result.scalar_one_or_none() is None:
+    if col is None:
         raise ValueError("Collection not found")
+
+    if col.collection_type == "smart":
+        logger.warning("Rejected manual add to smart collection \"%s\" (id=%d)", col.name, collection_id)
+        raise ValueError("Cannot manually add fics to a smart collection")
 
     fic_result = await db.execute(select(Fic).where(Fic.id == fic_id))
 
@@ -386,6 +461,15 @@ async def remove_fic_from_collection(
     collection_id: int,
     fic_id: int,
 ) -> dict:
+    col_result = await db.execute(
+        select(Collection).where(Collection.id == collection_id)
+    )
+    col = col_result.scalar_one_or_none()
+
+    if col and col.collection_type == "smart":
+        logger.warning("Rejected manual remove from smart collection \"%s\" (id=%d)", col.name, collection_id)
+        raise ValueError("Cannot manually remove fics from a smart collection")
+
     await db.execute(
         fic_collections.delete().where(
             fic_collections.c.fic_id == fic_id,
@@ -410,9 +494,17 @@ async def get_collection_fics(
     col_result = await db.execute(
         select(Collection).where(Collection.id == collection_id)
     )
+    col = col_result.scalar_one_or_none()
 
-    if col_result.scalar_one_or_none() is None:
+    if col is None:
         raise ValueError("Collection not found")
+
+    if col.collection_type == "smart" and col.filter_rule:
+        from backend.services.fic_service import get_fics
+        filter_kwargs = _parse_filter_rule(col.filter_rule)
+        smart_sort = sort if sort != "position" else "-date_archived"
+        logger.debug("Resolving smart collection \"%s\" (id=%d) with %d filter criteria", col.name, col.id, len(filter_kwargs))
+        return await get_fics(db, **filter_kwargs, sort=smart_sort, limit=limit, offset=offset)
 
     base_filter = fic_collections.c.collection_id == collection_id
 
@@ -435,7 +527,7 @@ async def get_collection_fics(
 
     elif sort == "title":
         query = query.order_by(Fic.title.asc())
-        
+
     else:
         query = query.order_by(fic_collections.c.position.asc(), Fic.title.asc())
 

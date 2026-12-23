@@ -15,6 +15,7 @@ vi.mock("../api/collections", () => ({
       source_id: null,
       source_url: null,
       metadata: null,
+      filter_rule: null,
       cover_image_url: null,
       fic_count: 5,
       is_favourite: false,
@@ -30,8 +31,25 @@ vi.mock("../api/collections", () => ({
       source_id: null,
       source_url: null,
       metadata: null,
+      filter_rule: null,
       cover_image_url: null,
       fic_count: 3,
+      is_favourite: false,
+      created_at: null,
+    },
+    {
+      id: 3,
+      name: "Complete Epics",
+      description: "All complete fics",
+      sort_order: 0,
+      collection_type: "smart",
+      source_site: null,
+      source_id: null,
+      source_url: null,
+      metadata: null,
+      filter_rule: '{"is_complete":"true"}',
+      cover_image_url: null,
+      fic_count: 10,
       is_favourite: false,
       created_at: null,
     },
@@ -96,5 +114,23 @@ describe("CollectionsPage", () => {
     renderPage();
 
     expect(await screen.findByText("User")).toBeInTheDocument();
+  });
+
+  it("renders smart collection name", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Complete Epics")).toBeInTheDocument();
+  });
+
+  it("renders Smart badge for smart collection", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Smart")).toBeInTheDocument();
+  });
+
+  it("renders Smart Collections section heading", async () => {
+    renderPage();
+
+    expect(await screen.findByText("Smart Collections")).toBeInTheDocument();
   });
 });

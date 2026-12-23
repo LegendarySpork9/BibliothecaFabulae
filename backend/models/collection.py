@@ -32,6 +32,7 @@ class Collection(Base):
     metadata_json: Mapped[str | None] = mapped_column(Text)
     cover_image_path: Mapped[str | None] = mapped_column(Text)
     is_favourite: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    filter_rule: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, server_default=func.now()
     )

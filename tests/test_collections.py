@@ -335,3 +335,203 @@ async def test_get_collection_fics_empty(client: AsyncClient, db_session: AsyncS
         assert resp.status_code == 200
         assert resp.json()["total"] == 0
         assert resp.json()["items"] == []
+
+
+# --- Smart collection API tests ---
+
+
+@pytest.mark.asyncio
+async def test_create_smart_collection_api(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        rule = json.dumps({"is_complete": "true"})
+        resp = await client.post(
+            "/api/collections",
+            json={
+                "name": "Smart API",
+                "description": "Auto-collected",
+                "collection_type": "smart",
+                "filter_rule": rule,
+            },
+            headers=headers,
+        )
+
+        assert resp.status_code == 201
+        data = resp.json()
+        assert data["collection_type"] == "smart"
+        assert data["filter_rule"] is not None
+        assert data["name"] == "Smart API"
+
+
+@pytest.mark.asyncio
+async def test_create_smart_collection_missing_rule(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        resp = await client.post(
+            "/api/collections",
+            json={"name": "Bad Smart", "collection_type": "smart"},
+            headers=headers,
+        )
+
+        assert resp.status_code == 400
+        assert "filter_rule is required" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_create_smart_collection_invalid_json_rule(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        resp = await client.post(
+            "/api/collections",
+            json={"name": "Bad JSON", "collection_type": "smart", "filter_rule": "not json"},
+            headers=headers,
+        )
+
+        assert resp.status_code == 400
+        assert "valid JSON" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_create_smart_collection_invalid_type(client: AsyncClient, db_session: AsyncSession):
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        resp = await client.post(
+            "/api/collections",
+            json={"name": "Bad Type", "collection_type": "bogus"},
+            headers=headers,
+        )
+
+        assert resp.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_add_fic_returns_400(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        fic_id = await _create_fic(db_session, tmp)
+        await db_session.commit()
+
+        rule = json.dumps({"is_complete": "true"})
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Smart Guard", "collection_type": "smart", "filter_rule": rule},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        resp = await client.post(f"/api/collections/{col_id}/fics/{fic_id}", headers=headers)
+
+        assert resp.status_code == 400
+        assert "smart collection" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_remove_fic_returns_400(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        fic_id = await _create_fic(db_session, tmp)
+        await db_session.commit()
+
+        rule = json.dumps({"is_complete": "true"})
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Smart Guard 2", "collection_type": "smart", "filter_rule": rule},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        resp = await client.delete(f"/api/collections/{col_id}/fics/{fic_id}", headers=headers)
+
+        assert resp.status_code == 400
+        assert "smart collection" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_fics_dynamic(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        fic_id = await _create_fic(db_session, tmp, "55555")
+        await db_session.commit()
+
+        rule = json.dumps({"source_site": "ao3"})
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Smart Fics", "collection_type": "smart", "filter_rule": rule},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        resp = await client.get(f"/api/collections/{col_id}/fics", headers=headers)
+
+        assert resp.status_code == 200
+        assert resp.json()["total"] >= 1
+        ids = [f["id"] for f in resp.json()["items"]]
+        assert fic_id in ids
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_update_rule(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        rule = json.dumps({"is_complete": "true"})
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Rule Update", "collection_type": "smart", "filter_rule": rule},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        new_rule = json.dumps({"is_complete": "false"})
+        resp = await client.patch(
+            f"/api/collections/{col_id}",
+            json={"filter_rule": new_rule},
+            headers=headers,
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["filter_rule"] == new_rule
+
+
+@pytest.mark.asyncio
+async def test_smart_collection_update_invalid_rule_json(client: AsyncClient, db_session: AsyncSession):
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        headers = await _setup(db_session, tmp)
+        await db_session.commit()
+
+        rule = json.dumps({"is_complete": "true"})
+        col_resp = await client.post(
+            "/api/collections",
+            json={"name": "Bad Update", "collection_type": "smart", "filter_rule": rule},
+            headers=headers,
+        )
+        col_id = col_resp.json()["id"]
+
+        resp = await client.patch(
+            f"/api/collections/{col_id}",
+            json={"filter_rule": "not json"},
+            headers=headers,
+        )
+
+        assert resp.status_code == 400

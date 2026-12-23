@@ -23,6 +23,7 @@ export interface Collection {
   source_id: string | null;
   source_url: string | null;
   metadata: CollectionMetadata | null;
+  filter_rule: string | null;
   cover_image_url: string | null;
   fic_count: number;
   is_favourite: boolean;
@@ -47,16 +48,23 @@ export async function getCollection(id: number): Promise<Collection> {
 
 export async function createCollection(
   name: string,
-  description?: string
+  description?: string,
+  collectionType: string = "user",
+  filterRule?: string
 ): Promise<Collection> {
-  const response = await client.post("/collections", { name, description });
+  const response = await client.post("/collections", {
+    name,
+    description,
+    collection_type: collectionType,
+    filter_rule: filterRule,
+  });
 
   return response.data;
 }
 
 export async function updateCollection(
   id: number,
-  data: { name?: string; description?: string }
+  data: { name?: string; description?: string; filter_rule?: string }
 ): Promise<Collection> {
   const response = await client.patch(`/collections/${id}`, data);
 
