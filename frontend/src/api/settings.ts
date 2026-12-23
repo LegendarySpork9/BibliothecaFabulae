@@ -42,6 +42,23 @@ export async function testSmtp() {
   return response.data;
 }
 
+export async function updateGraphApi(data: {
+  graph_tenant_id: string;
+  graph_client_id: string;
+  graph_client_secret?: string;
+  graph_sender_address: string;
+}) {
+  const response = await client.patch("/settings/graph-api", data);
+
+  return response.data;
+}
+
+export async function testGraphApi() {
+  const response = await client.post("/settings/graph-api/test");
+
+  return response.data;
+}
+
 export async function updateBackup(data: {
   backup_location: string;
   backup_schedule: string;

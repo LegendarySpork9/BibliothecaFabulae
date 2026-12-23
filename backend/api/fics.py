@@ -102,6 +102,8 @@ async def import_fic(
         from sqlalchemy import select
         import logging
 
+        logging.getLogger(__name__).info("Background import starting for %s", body.url)
+
         async with _get_download_lock():
             async with async_session() as session:
                 try:
@@ -418,10 +420,12 @@ async def remove_fic(
     db: AsyncSession = Depends(get_db),
 ):
     try:
+        import logging
         from backend.models.fic import Fic
         from backend.services.system_log_service import create_log
 
         fic_row = (await db.execute(select(Fic.title, Fic.source_site).where(Fic.id == fic_id))).one_or_none()
+        logging.getLogger(__name__).info("Deleting fic %d: %s", fic_id, fic_row[0] if fic_row else "unknown")
         await create_log(db, "info", "import", f"Fic deleted: {fic_row[0] if fic_row else fic_id}",
                          source_site=fic_row[1] if fic_row else None,
                          details=json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None}))
@@ -632,6 +636,8 @@ async def check_update(
         from backend.core.database import async_session
         import logging
 
+        logging.getLogger(__name__).info("Background update check starting for fic %d", fic_id)
+
         try:
             async with async_session() as session:
                 try:
@@ -672,6 +678,8 @@ async def check_all_updates(
     async def _run():
         from backend.core.database import async_session
         import logging
+
+        logging.getLogger(__name__).info("Background bulk update check starting")
 
         try:
             async with async_session() as session:

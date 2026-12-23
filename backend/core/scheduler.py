@@ -81,6 +81,16 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
     _add_job("audio_preview_cleanup", _run_audio_preview_cleanup, "0 * * * *")
     _add_job("gpu_queue_processor", _run_gpu_queue_processor, "*/5 * * * *")
 
+    async with session_factory() as db:
+        from backend.models.settings import Settings
+
+        settings_result = await db.execute(select(Settings).where(Settings.id == 1))
+        settings_row = settings_result.scalar_one_or_none()
+
+        if settings_row and settings_row.scanner_config_path:
+            _add_job("scanner_poll", _run_scanner_poll, "*/15 * * * *")
+            logger.info("Scanner poll job scheduled (every 15 minutes)")
+
     logger.info("Scheduler initialised with %d source(s)", len(sources))
 
 
@@ -118,7 +128,7 @@ def get_scheduled_jobs() -> list[dict]:
         jobs.append({
             "id": job.id,
             "name": job.name,
-            "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None,
+            "next_run_time": job.next_run_time.isoformat() if getattr(job, "next_run_time", None) else None,
             "trigger": str(job.trigger),
         })
 
@@ -168,12 +178,21 @@ def _add_source_jobs(source: Source) -> None:
 
 
 # Adds or reschedules a single APScheduler cron job
+def ensure_scanner_poll_job() -> None:
+    if scheduler.get_job("scanner_poll"):
+        return
+    
+    _add_job("scanner_poll", _run_scanner_poll, "*/15 * * * *")
+    logger.info("Scanner poll job registered dynamically")
+
+
 def _add_job(job_id: str, func, cron_expr: str, args: list | None = None) -> None:
     try:
         trigger = CronTrigger.from_crontab(cron_expr)
 
         if scheduler.get_job(job_id):
             scheduler.reschedule_job(job_id, trigger=trigger)
+
         else:
             scheduler.add_job(func, trigger, id=job_id, args=args or [], replace_existing=True)
 
@@ -185,6 +204,8 @@ def _add_job(job_id: str, func, cron_expr: str, args: list | None = None) -> Non
 async def _run_bookmark_sync(source_id: int) -> None:
     if _session_factory is None:
         return
+
+    logger.info("Scheduled bookmark sync starting for source %d", source_id)
 
     async with _session_factory() as db:
         try:
@@ -203,6 +224,8 @@ async def _run_update_check(source_id: int) -> None:
     if _session_factory is None:
         return
 
+    logger.info("Scheduled update check starting for source %d", source_id)
+
     async with _session_factory() as db:
         try:
             from backend.services.update_service import check_all_fic_updates
@@ -219,6 +242,8 @@ async def _run_update_check(source_id: int) -> None:
 async def _run_log_purge() -> None:
     if _session_factory is None:
         return
+
+    logger.info("Scheduled log purge starting")
 
     async with _session_factory() as db:
         try:
@@ -243,6 +268,8 @@ async def _run_download_cleanup() -> None:
     if _session_factory is None:
         return
 
+    logger.info("Scheduled download cleanup starting")
+
     async with _session_factory() as db:
         try:
             from backend.services.download_job_service import purge_old_jobs
@@ -265,6 +292,8 @@ async def _run_download_cleanup() -> None:
 async def _run_audio_cache_cleanup() -> None:
     if _session_factory is None:
         return
+
+    logger.info("Scheduled audio cache cleanup starting")
 
     async with _session_factory() as db:
         try:
@@ -294,6 +323,8 @@ async def _run_gpu_queue_processor() -> None:
     if _session_factory is None:
         return
 
+    logger.info("Scheduled GPU queue processing starting")
+
     async with _session_factory() as db:
         try:
             from backend.services.gpu_service import process_gpu_queue
@@ -303,6 +334,7 @@ async def _run_gpu_queue_processor() -> None:
 
             if processed:
                 from backend.services.system_log_service import create_log
+                
                 await create_log(db, "info", "gpu", f"GPU queue: processed {processed} jobs")
                 await db.commit()
                 logger.info("GPU queue processor: processed %d jobs", processed)
@@ -317,6 +349,8 @@ async def _run_audio_preview_cleanup() -> None:
     if _session_factory is None:
         return
 
+    logger.info("Scheduled audio preview cleanup starting")
+
     async with _session_factory() as db:
         try:
             from backend.services.audio_service import purge_old_previews
@@ -325,8 +359,49 @@ async def _run_audio_preview_cleanup() -> None:
             await db.commit()
 
             if purged:
+                from backend.services.system_log_service import create_log
+                await create_log(db, "info", "maintenance", f"Preview cleanup: removed {purged} old preview files")
+                await db.commit()
                 logger.info("Preview cleanup: removed %d old preview files", purged)
 
         except Exception:
             await db.rollback()
             logger.exception("Audio preview cleanup failed")
+
+
+async def _run_scanner_poll() -> None:
+    if _session_factory is None:
+        return
+
+    logger.info("Scheduled scanner poll starting")
+
+    from backend.services.scanner_discovery_service import is_poll_running
+
+    if is_poll_running():
+        logger.info("Scheduled scanner poll skipped: manual poll in progress")
+        return
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.scanner_discovery_service import run_poll_cycle
+
+            new_count, enriched = await run_poll_cycle(db)
+            await db.commit()
+
+            try:
+                from backend.services.system_log_service import create_log
+                await create_log(
+                    db, "info", "scanner",
+                    f"Scanner poll: {new_count} new, {enriched} enriched",
+                )
+                await db.commit()
+
+            except Exception:
+                await db.rollback()
+                logger.warning("Failed to write scanner poll system log entry")
+
+            logger.info("Scheduled scanner poll complete: %d new, %d enriched", new_count, enriched)
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Scheduled scanner poll failed")

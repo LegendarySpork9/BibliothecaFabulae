@@ -33,7 +33,7 @@ describe("SettingsLayout", () => {
     expect(screen.getByText("Pronunciation")).toBeInTheDocument();
     expect(screen.getByText("Theme")).toBeInTheDocument();
     expect(screen.getByText("Storage")).toBeInTheDocument();
-    expect(screen.getByText("SMTP")).toBeInTheDocument();
+    expect(screen.getByText("Email")).toBeInTheDocument();
     expect(screen.getByText("Notifications")).toBeInTheDocument();
     expect(screen.getByText("Backup")).toBeInTheDocument();
     expect(screen.getByText("Account")).toBeInTheDocument();

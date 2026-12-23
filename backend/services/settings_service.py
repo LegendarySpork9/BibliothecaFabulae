@@ -45,12 +45,17 @@ async def get_settings(db: AsyncSession) -> dict:
         "backup_schedule": settings_row.backup_schedule,
         "cloudflare_trust_enabled": settings_row.cloudflare_trust_enabled,
         "remember_device_days": settings_row.remember_device_days,
+        "graph_tenant_id": settings_row.graph_tenant_id,
+        "graph_client_id": settings_row.graph_client_id,
+        "graph_sender_address": settings_row.graph_sender_address,
+        "graph_client_secret_configured": settings_row.graph_client_secret_encrypted is not None,
         "setup_complete": settings_row.setup_complete,
     }
 
 
 # Validates and updates the storage directory path
 async def update_storage_path(db: AsyncSession, path: str) -> dict:
+    logger.info("Updating storage path to: %s", path)
     resolved_path = _validate_storage_path(path)
 
     test_file = os.path.join(resolved_path, ".bf_write_test")
@@ -76,6 +81,13 @@ async def update_storage_path(db: AsyncSession, path: str) -> dict:
 
     logger.info("Storage path updated: %s", resolved_path)
 
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "settings", f"Storage path updated: {resolved_path}")
+
+    except Exception:
+        pass
+
     return {
         "storage_path": resolved_path,
         "total_bytes": disk_usage.total,
@@ -85,6 +97,8 @@ async def update_storage_path(db: AsyncSession, path: str) -> dict:
 
 # Updates the UI theme preference
 async def update_theme(db: AsyncSession, theme: str) -> dict:
+    logger.info("Updating theme to: %s", theme)
+
     if theme not in ("dark", "light"):
         raise ValueError("Theme must be 'dark' or 'light'")
 
@@ -113,6 +127,7 @@ async def update_smtp(
     from_address: str,
     to_address: str,
 ) -> dict:
+    logger.info("Updating SMTP settings: %s:%d", host, port)
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -133,11 +148,54 @@ async def update_smtp(
 
     logger.info("SMTP settings updated: %s:%d", host, port)
 
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "settings", f"SMTP settings updated: {host}:{port}")
+
+    except Exception:
+        pass
+
     return {"configured": True}
 
 
 # Updates backup location and schedule settings
+async def update_graph_api(
+    db: AsyncSession,
+    tenant_id: str,
+    client_id: str,
+    client_secret: str | None,
+    sender_address: str,
+) -> dict:
+    logger.info("Updating Graph API settings for sender: %s", sender_address)
+    result = await db.execute(select(Settings).where(Settings.id == 1))
+    settings_row = result.scalar_one_or_none()
+
+    if settings_row is None:
+        raise ValueError("Settings not initialised")
+
+    settings_row.graph_tenant_id = tenant_id
+    settings_row.graph_client_id = client_id
+    settings_row.graph_sender_address = sender_address
+
+    if client_secret is not None:
+        settings_row.graph_client_secret_encrypted = encrypt(client_secret, settings.ENCRYPTION_KEY)
+
+    await db.flush()
+
+    logger.info("Graph API settings updated for sender: %s", sender_address)
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "settings", f"Graph API email settings updated: {sender_address}")
+
+    except Exception:
+        pass
+
+    return {"configured": True}
+
+
 async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
+    logger.info("Updating backup settings: %s / %s", location, schedule)
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -155,6 +213,8 @@ async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
 
 # Updates the number of days a device is remembered
 async def update_remember_device(db: AsyncSession, days: int) -> dict:
+    logger.info("Updating remember device days to: %d", days)
+
     if days < 1 or days > 365:
         raise ValueError("Remember device days must be between 1 and 365")
 
@@ -194,6 +254,7 @@ async def change_password(
     current_password: str,
     new_password: str,
 ) -> dict:
+    logger.info("Password change requested for user_id: %d", user_id)
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
@@ -209,6 +270,13 @@ async def change_password(
     await db.flush()
 
     logger.info("Password changed for user: %s", user.username)
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "auth", f"Password changed: {user.username}")
+        
+    except Exception:
+        pass
 
     return {"success": True}
 
@@ -241,6 +309,7 @@ async def confirm_new_totp(
     totp_code: str,
     pending_secret: str,
 ) -> dict:
+    logger.info("Confirming TOTP replacement for user_id: %d", user_id)
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 

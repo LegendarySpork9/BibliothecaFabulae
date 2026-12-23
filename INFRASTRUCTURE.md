@@ -97,6 +97,7 @@ BibliothecaFabulae/
 |   |   +-- system_logs.py          # System log viewing endpoints
 |   |   +-- tags.py                 # Tag CRUD endpoints
 |   |   +-- voice_profiles.py       # Voice profile CRUD and clip management endpoints
+|   |   +-- scanner.py              # Scanner integration endpoints (config, tags, discoveries, poll)
 |   +-- cli/                        # CLI utilities
 |   |   +-- rotate_keys.py          # Encryption key rotation
 |   +-- core/                       # Configuration and utilities
@@ -140,7 +141,8 @@ BibliothecaFabulae/
 |   |   +-- tag.py                  # Tag and FicTag
 |   |   +-- user.py                 # User
 |   |   +-- voice_profile.py        # VoiceProfile, VoiceProfileClip, CharacterVoiceAssignment, SpeakerNameAlias, PronunciationOverride
-|   +-- scanner/                    # Archive Scanner integration (future)
+|   |   +-- scanner.py              # ScannerDiscovery and ScannerSyncState
+|   +-- scanner/                    # Archive Scanner integration
 |   +-- services/                   # Business logic
 |   |   +-- audio_service.py        # Audio generation, caching, budget management
 |   |   +-- auth_health_service.py  # Source authentication health checks
@@ -150,7 +152,7 @@ BibliothecaFabulae/
 |   |   +-- demucs_service.py       # Demucs vocal isolation and clip search
 |   |   +-- dialogue_service.py     # Dialogue processing, character attribution, voice config
 |   |   +-- download_job_service.py # Download job tracking
-|   |   +-- email_service.py        # SMTP email sending
+|   |   +-- email_service.py        # Email sending (Graph API or SMTP fallback)
 |   |   +-- fic_service.py          # Fic CRUD, reading position, search
 |   |   +-- fts_service.py          # Full-text search indexing
 |   |   +-- gpu_service.py          # GPU worker configuration, health checks, synthesis routing
@@ -195,6 +197,7 @@ BibliothecaFabulae/
 |   |   |   +-- systemLogs.ts       # System logs API
 |   |   |   +-- tags.ts             # Tags API
 |   |   |   +-- voiceProfiles.ts    # Voice profiles API
+|   |   |   +-- scanner.ts          # Scanner integration API
 |   |   +-- components/             # Reusable UI components
 |   |   |   +-- collections/        # Collection modals
 |   |   |   +-- fics/               # Fic cards, filters, import, tags, print export
@@ -202,6 +205,7 @@ BibliothecaFabulae/
 |   |   |   +-- layout/             # App shell (sidebar, topbar)
 |   |   |   +-- reader/             # TTS controls, mode modal, voice selector, progress bar, dialogue attribution panel
 |   |   |   +-- sources/            # Source cards and modals
+|   |   |   +-- scanner/            # Scanner integration components (DiscoveryCard, AddTrackedTagModal, SiteTierBadge)
 |   |   |   +-- ui/                 # Shared UI primitives
 |   |   +-- contexts/               # React contexts (Auth, Theme, Toast)
 |   |   +-- hooks/                  # Custom hooks
@@ -251,7 +255,7 @@ SQLite in WAL (Write-Ahead Logging) mode with FTS5 for full-text search, configu
 | Model | Table | Purpose |
 |---|---|---|
 | User | `users` | Single admin account (username, bcrypt password hash, encrypted TOTP secret) |
-| Settings | `settings` | Singleton configuration row (storage path, theme, SMTP, backup, Cloudflare trust) |
+| Settings | `settings` | Singleton configuration row (storage path, theme, SMTP, Graph API email, backup, Cloudflare trust, scanner config) |
 | Notification | `notifications` | Individual notification records with type, severity, and read status |
 | NotificationPreference | `notification_preferences` | Per-type delivery preferences (UI and email toggles) |
 | RefreshToken | `refresh_tokens` | Active session tracking with token rotation |
@@ -279,6 +283,8 @@ SQLite in WAL (Write-Ahead Logging) mode with FTS5 for full-text search, configu
 | PronunciationOverride | `pronunciation_overrides` | XTTS pronunciation word replacements |
 | GPUMachineConfig | `gpu_machine_config` | GPU worker mode/URL/API key (singleton) |
 | GPUJobQueue | `gpu_job_queue` | GPU synthesis job tracking |
+| ScannerDiscovery | `scanner_discoveries` | Enriched works discovered by the Archive Scanner |
+| ScannerSyncState | `scanner_sync_state` | Last-processed position per Scanner tag |
 
 Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, `fic_characters`, `fic_collections`.
 
@@ -289,9 +295,9 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `auth_service` | Username/password authentication, TOTP verification, JWT token issuance, refresh token rotation, session management |
 | `auth_health_service` | Source site authentication health checks |
 | `setup_service` | Setup wizard: account creation, TOTP enrolment, storage configuration, SMTP setup, completion |
-| `settings_service` | Settings CRUD, password changes, TOTP regeneration, theme/backup/SMTP updates |
+| `settings_service` | Settings CRUD, password changes, TOTP regeneration, theme/backup/SMTP/Graph API updates |
 | `storage_service` | Disk usage monitoring, per-subdirectory size breakdown, database size, low storage warnings |
-| `email_service` | SMTP email sending with TLS, connection testing with live and stored credentials |
+| `email_service` | Email sending via Microsoft Graph API (preferred) or SMTP fallback, connection testing |
 | `notification_service` | Notification creation with preference checks, async email dispatch, CRUD operations |
 | `import_service` | Fic import orchestration (URL identification, FanFicFare download, metadata extraction) |
 | `fic_service` | Fic CRUD, chapter content serving, reading position, search, favourites |
@@ -311,6 +317,8 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `voice_profile_service` | Voice profile CRUD, multi-clip management, character voice assignments, inference parameter handling |
 | `gpu_service` | GPU worker configuration, health checks, job queuing, synthesis routing (local CPU / remote GPU) |
 | `demucs_service` | Demucs vocal isolation, audio clip search, clip segment extraction |
+| `scanner_config_service` | Scanner config.json reading/writing, tracked tag CRUD, DB path resolution |
+| `scanner_discovery_service` | Scanner polling, work enrichment (AO3, FFNet, Fimfiction, XenForo, Wattpad, Quotev), archive/dismiss |
 
 ### Scheduled Jobs
 
@@ -323,6 +331,7 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `audio_cache_cleanup` | Daily 05:00 UTC | Purge expired audio cache, enforce storage budget, clean old previews |
 | `audio_preview_cleanup` | Hourly | Delete voice preview files older than 1 hour |
 | `gpu_queue_processor` | Every 5 minutes | Process queued GPU synthesis jobs when worker is online |
+| `scanner_poll` | Every 15 minutes | Poll Scanner DB for new works, enrich metadata (enabled when scanner config path is set) |
 
 ### API Endpoints
 
@@ -349,6 +358,7 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `/api/demucs/*` | Clip search, vocal isolation, result approval | Yes |
 | `/api/game-voices/*` | Game voice file scanning, preview, approval | Yes |
 | `/api/pronunciation/*` | Pronunciation override CRUD | Yes |
+| `/api/scanner/*` | Scanner integration: config, tracked tags, discoveries, poll | Yes |
 
 ## Text-to-Speech
 
@@ -441,7 +451,7 @@ Optional setting that skips username/password login when the site is behind Clou
 ### Encryption at Rest
 
 - AES-256-GCM via the `cryptography` library
-- TOTP secrets and SMTP passwords encrypted before database storage
+- TOTP secrets, SMTP passwords, and Graph API client secrets encrypted before database storage
 - Key derived from `ENCRYPTION_KEY` via PBKDF2 (480,000 iterations) or used directly if 64-char hex
 - Supports key rotation via `ENCRYPTION_KEY_PREVIOUS`
 
@@ -490,7 +500,8 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | Settings — Theme | `/settings/theme` | Dark/light theme toggle |
 | Settings — Account | `/settings/account` | Password change, TOTP regeneration, Cloudflare trust, active sessions |
 | Settings — Backup | `/settings/backup` | Backup path and schedule configuration |
-| Settings — SMTP | `/settings/smtp` | SMTP email configuration with connection test |
+| Settings — Email | `/settings/smtp` | Email configuration (Graph API and SMTP) with connection test |
+| Settings — Scanner | `/settings/scanner` | Archive Scanner integration config and DB path |
 | Settings — Notifications | `/settings/notifications` | Per-type notification delivery preferences |
 | Settings — Collections | `/settings/collections` | Collection management |
 | Settings — Tags | `/settings/tags` | Tag management |
@@ -499,6 +510,8 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | Settings — Pronunciation | `/settings/pronunciation` | XTTS pronunciation overrides |
 | Settings — Speaker Aliases | `/settings/speaker-aliases` | Speaker name to character mapping |
 | Settings — System Logs | `/settings/logs` | Application event log viewer |
+| New Works Feed | `/discover` | Scanner discovery feed with enrichment, archive, and dismiss |
+| Tracked Tags | `/discover/tags` | Manage tracked relationship tags in Scanner config |
 | Characters | `/characters` | Global character voice assignment across all fics |
 
 ## Data Persistence
@@ -536,6 +549,8 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | `pronunciation_overrides` | XTTS pronunciation replacements |
 | `gpu_machine_config` | GPU worker configuration (singleton) |
 | `gpu_job_queue` | GPU synthesis job tracking |
+| `scanner_discoveries` | Enriched works discovered by the Archive Scanner |
+| `scanner_sync_state` | Last-processed position per Scanner tag |
 | `alembic_version` | Migration version tracking |
 
 ### File System
@@ -576,7 +591,7 @@ All datetimes are stored as naive UTC in SQLite. The `utcnow()` utility in `back
 
 ### Delivery Channels
 
-Each notification type has configurable UI and email toggles. Email delivery requires SMTP to be configured. Email toggles are disabled in the UI when SMTP is not set up.
+Each notification type has configurable UI and email toggles. Email delivery requires either Microsoft Graph API or SMTP to be configured. Graph API is preferred when both are configured. Email toggles are disabled in the UI when neither is set up.
 
 ## Configuration
 
@@ -609,7 +624,9 @@ Managed via the Settings page after setup:
 |---|---|---|
 | `storage_path` | (set during setup) | Fic file storage directory |
 | `theme` | `dark` | UI theme (dark/light) |
-| `smtp_host/port/username/password` | (optional) | Email notification delivery |
+| `graph_tenant_id/client_id/client_secret/sender_address` | (optional) | Microsoft Graph API email (recommended) |
+| `smtp_host/port/username/password` | (optional) | SMTP email fallback |
+| `scanner_config_path` | (optional) | Path to Archive Scanner's config.json |
 | `backup_location` | (optional) | Backup destination path |
 | `backup_schedule` | (optional) | Backup frequency |
 | `cloudflare_trust_enabled` | `false` | Skip username/password on login |
@@ -701,7 +718,7 @@ Multi-stage Dockerfile:
 
 - HTTPS (port 443) for client access (or port 80 for HTTP redirect)
 - Outbound HTTPS for FanFicFare downloads, edge-tts voice synthesis, and source site access
-- Outbound SMTP for email notifications
+- Outbound HTTPS to `graph.microsoft.com` and `login.microsoftonline.com` for Graph API email (or outbound SMTP for SMTP fallback)
 
 ### File System Requirements
 

@@ -153,6 +153,8 @@ async def create_source(
     sync_interval_updates: str | None = None,
     rate_limit_config: dict | None = None,
 ) -> dict:
+    logger.info("Creating source: %s", site_key)
+
     if site_key not in SUPPORTED_SITES:
         raise ValueError(f"Unsupported site: {site_key}")
 
@@ -197,6 +199,13 @@ async def create_source(
     )
     db.add(source)
     await db.flush()
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "source", f"Source created: {site_key}", source_site=site_key)
+
+    except Exception:
+        pass
 
     return _source_to_dict(source)
 
@@ -282,8 +291,17 @@ async def delete_source(db: AsyncSession, source_id: int) -> dict:
     if source is None:
         raise ValueError("Source not found")
 
+    site_key = source.site_key
+    logger.info("Deleting source: %s (id=%d)", site_key, source_id)
     await db.delete(source)
     await db.flush()
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "source", f"Source deleted: {site_key}", source_site=site_key)
+
+    except Exception:
+        pass
 
     return {"success": True}
 
@@ -328,6 +346,7 @@ async def validate_source_auth(db: AsyncSession, source_id: int) -> dict:
         app_settings.ENCRYPTION_KEY_PREVIOUS or None,
     )
 
+    logger.info("Validating auth for source: %s", source.site_key)
     check = await _check_site_credentials(source.site_key, source.auth_type, auth_data)
 
     from backend.core.utils import utcnow
@@ -335,6 +354,14 @@ async def validate_source_auth(db: AsyncSession, source_id: int) -> dict:
     source.auth_last_checked = utcnow()
     await db.flush()
     await db.refresh(source)
+
+    try:
+        from backend.services.system_log_service import create_log
+        level = "info" if check["status"] == "valid" else "warning"
+        await create_log(db, level, "source", f"Auth validation for {source.site_key}: {check['status']}", source_site=source.site_key)
+        
+    except Exception:
+        pass
 
     result = _source_to_dict(source)
     result["validation_message"] = check.get("message")

@@ -96,10 +96,19 @@ async def get_totp_temp_token(db: AsyncSession) -> str | None:
 async def authenticate_user(
     db: AsyncSession, username: str, password: str
 ) -> tuple[bool, str | None]:
+    logger.info("Login attempt for username: %s", username)
     lockout_key = f"login:{username}"
 
     if login_attempts.is_locked_out(lockout_key):
         logger.warning("Account locked out due to repeated failures: %s", username)
+
+        try:
+            from backend.services.system_log_service import create_log
+            await create_log(db, "warning", "auth", f"Account locked out: {username}")
+
+        except Exception:
+            pass
+
         return False, None
 
     result = await db.execute(select(User).where(User.username == username))
@@ -108,6 +117,14 @@ async def authenticate_user(
     if user is None or not verify_password(password, user.password_hash):
         login_attempts.record_failure(lockout_key)
         logger.warning("Failed login attempt for username: %s", username)
+
+        try:
+            from backend.services.system_log_service import create_log
+            await create_log(db, "warning", "auth", f"Failed login attempt: {username}")
+
+        except Exception:
+            pass
+
         return False, None
 
     login_attempts.clear(lockout_key)
@@ -158,13 +175,28 @@ async def verify_totp_and_issue_tokens(
         return False, None, None, False
 
     login_attempts.clear(totp_key)
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "auth", f"Login successful: {user.username}")
+        
+    except Exception:
+        pass
+
     access_token = create_access_token(user.id)
 
     refresh_token_raw = uuid.uuid4().hex + uuid.uuid4().hex
     token_hash = _hash_token(refresh_token_raw)
 
+    remember_days = 7
+    settings_result = await db.execute(select(Settings).where(Settings.id == 1))
+    settings_row = settings_result.scalar_one_or_none()
+
+    if settings_row and settings_row.remember_device_days:
+        remember_days = settings_row.remember_device_days
+
     if remember_device:
-        expires_at = utcnow() + timedelta(days=7)
+        expires_at = utcnow() + timedelta(days=remember_days)
 
     else:
         expires_at = utcnow() + timedelta(hours=24)
@@ -227,8 +259,15 @@ async def refresh_tokens(
     new_refresh_raw = uuid.uuid4().hex + uuid.uuid4().hex
     new_hash = _hash_token(new_refresh_raw)
 
+    remember_days = 7
+    settings_result = await db.execute(select(Settings).where(Settings.id == 1))
+    settings_row = settings_result.scalar_one_or_none()
+
+    if settings_row and settings_row.remember_device_days:
+        remember_days = settings_row.remember_device_days
+
     if remember_device:
-        expires_at = utcnow() + timedelta(days=7)
+        expires_at = utcnow() + timedelta(days=remember_days)
 
     else:
         expires_at = utcnow() + timedelta(hours=24)

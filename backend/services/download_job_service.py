@@ -146,6 +146,7 @@ async def purge_old_jobs(
     completed_days: int = 7,
     failed_days: int = 30,
 ) -> int:
+    logger.info("Purging old download jobs (completed > %d days, failed > %d days)", completed_days, failed_days)
     now = utcnow()
     total_purged = 0
 

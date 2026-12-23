@@ -24,7 +24,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rm -rf /var/lib/apt/lists/*
 
 COPY Deployments/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && \
+RUN pip install --no-cache-dir curl_cffi feedparser msal && \
+    pip install --no-cache-dir -r requirements.txt && \
     pip install --no-cache-dir torch torchaudio torchcodec --index-url https://download.pytorch.org/whl/cpu && \
     pip install --no-cache-dir "tensorflow-cpu<2.16" && \
     printf "torch\ntorchaudio\ntransformers<4.45\nnumpy<2\n" > /tmp/cpu-constraints.txt && \
