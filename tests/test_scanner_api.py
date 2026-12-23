@@ -336,10 +336,11 @@ async def test_bulk_archive_endpoint(client: AsyncClient, db_session: AsyncSessi
 async def test_poll_status_endpoint(client: AsyncClient, db_session: AsyncSession):
     token = await _setup_auth(db_session)
 
-    resp = await client.get(
-        "/api/scanner/poll/status",
-        headers={"Authorization": f"Bearer {token}"},
-    )
+    with patch("backend.services.scanner_discovery_service.is_poll_running", return_value=False):
+        resp = await client.get(
+            "/api/scanner/poll/status",
+            headers={"Authorization": f"Bearer {token}"},
+        )
     assert resp.status_code == 200
     data = resp.json()
     assert data["is_running"] is False

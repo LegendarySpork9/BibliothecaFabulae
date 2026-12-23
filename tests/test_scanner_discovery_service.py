@@ -91,6 +91,16 @@ async def test_poll_json_mode(db_session: AsyncSession):
         os.unlink(config_path)
 
 
+from contextlib import asynccontextmanager
+
+
+def _mock_async_session(db_session):
+    @asynccontextmanager
+    async def _factory():
+        yield db_session
+    return _factory
+
+
 @pytest.mark.asyncio
 async def test_poll_finds_new_works(db_session: AsyncSession):
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -106,7 +116,10 @@ async def test_poll_finds_new_works(db_session: AsyncSession):
                 "relationships": [],
             }, f)
 
-        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+        with (
+            patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path),
+            patch("backend.core.database.async_session", _mock_async_session(db_session)),
+        ):
             count = await poll_scanner_for_new_works(db_session)
         assert count == 3
 
@@ -138,7 +151,10 @@ async def test_poll_no_duplicates(db_session: AsyncSession):
                 "relationships": [],
             }, f)
 
-        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+        with (
+            patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path),
+            patch("backend.core.database.async_session", _mock_async_session(db_session)),
+        ):
             count1 = await poll_scanner_for_new_works(db_session)
         assert count1 == 2
 
@@ -151,7 +167,10 @@ async def test_poll_no_duplicates(db_session: AsyncSession):
         state.last_seen_work_count = 2
         await db_session.flush()
 
-        with patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path):
+        with (
+            patch("backend.services.scanner_discovery_service._get_config_path", new_callable=AsyncMock, return_value=config_path),
+            patch("backend.core.database.async_session", _mock_async_session(db_session)),
+        ):
             count2 = await poll_scanner_for_new_works(db_session)
         assert count2 == 1
 
@@ -673,6 +692,9 @@ async def test_fetch_work_metadata_routing():
 
 # Test that is_poll_running returns the lock state
 def test_is_poll_running():
+    import backend.services.scanner_discovery_service as sds
+    import asyncio
+    sds._poll_lock = asyncio.Lock()
     assert is_poll_running() is False
 
 
@@ -684,6 +706,9 @@ async def test_fetch_work_metadata_unknown_site():
 
 
 def test_is_poll_running_when_idle():
+    import backend.services.scanner_discovery_service as sds
+    import asyncio
+    sds._poll_lock = asyncio.Lock()
     assert is_poll_running() is False
 
 
