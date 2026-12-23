@@ -96,7 +96,7 @@ describe("DiscoveryCard", () => {
         onDismiss={vi.fn()}
       />
     );
-    expect(screen.getByText("Fetching metadata...")).toBeInTheDocument();
+    expect(screen.getByText("Awaiting enrichment")).toBeInTheDocument();
     expect(screen.getByText("Work #12345")).toBeInTheDocument();
   });
 

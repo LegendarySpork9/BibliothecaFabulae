@@ -34,9 +34,19 @@ vi.mock("../api/scanner", () => ({
   getDiscoveryStats: vi.fn().mockResolvedValue([
     { scanner_tag: "ao3:A/B", total: 1, pending: 0, archived: 0, dismissed: 0, new: 1 },
   ]),
+  getScannerConfig: vi.fn().mockResolvedValue({
+    config_path: "/app/scanner/config.json",
+    config_exists: true,
+    storage_mode: "sqlite",
+    sqlite_path: "/app/scanner/Data.db",
+    db_accessible: true,
+    db_resolved_path: "/app/scanner/Data.db",
+    db_error: null,
+  }),
+  getPollStatus: vi.fn().mockResolvedValue({ is_running: false }),
   archiveDiscovery: vi.fn(),
   dismissDiscovery: vi.fn(),
-  triggerPoll: vi.fn().mockResolvedValue({ new_discoveries: 0, enriched: 0 }),
+  triggerPoll: vi.fn().mockResolvedValue({ status: "started" }),
   bulkArchive: vi.fn(),
   bulkDismiss: vi.fn(),
 }));
