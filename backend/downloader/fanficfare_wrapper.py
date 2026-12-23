@@ -135,6 +135,100 @@ async def _inject_cookies_into_flaresolverr_session(
         return False
 
 
+AO3_BASE = "https://archiveofourown.org"
+_AO3_LOGIN_BACKOFF_INIT = 6
+_AO3_LOGIN_BACKOFF_MAX = 300
+_AO3_LOGIN_TOTAL_MAX = 600
+_AO3_LOGIN_MAX_TIMEOUTS = 3
+
+
+def _ao3_curl_login(
+    username: str, password: str, token: str, cookie_header: str, user_agent: str,
+) -> list[dict] | None:
+    from curl_cffi.requests import Session as CurlSession
+    from curl_cffi.requests.errors import RequestsError
+
+    backoff = _AO3_LOGIN_BACKOFF_INIT
+    total_waited = 0
+    consecutive_timeouts = 0
+
+    with CurlSession(impersonate="chrome") as http:
+        for pair in cookie_header.split("; "):
+            if "=" in pair:
+                name, value = pair.split("=", 1)
+                http.cookies.set(name.strip(), value.strip(), domain=".archiveofourown.org")
+
+        while total_waited < _AO3_LOGIN_TOTAL_MAX:
+            try:
+                login_resp = http.post(
+                    f"{AO3_BASE}/users/login",
+                    data={
+                        "authenticity_token": token,
+                        "user[login]": username,
+                        "user[password]": password,
+                        "user[remember_me]": "1",
+                        "commit": "Log In",
+                    },
+                    headers={
+                        "User-Agent": user_agent,
+                        "Referer": f"{AO3_BASE}/users/login",
+                        "Origin": AO3_BASE,
+                    },
+                    allow_redirects=True,
+                    timeout=30,
+                )
+
+            except RequestsError as e:
+                if e.code == 28:
+                    consecutive_timeouts += 1
+
+                    if consecutive_timeouts >= _AO3_LOGIN_MAX_TIMEOUTS:
+                        logger.error(
+                            "AO3 login timed out %d times consecutively",
+                            consecutive_timeouts,
+                        )
+                        return None
+
+                    logger.warning(
+                        "AO3 login request timed out (%d/%d). Retrying in %ds",
+                        consecutive_timeouts, _AO3_LOGIN_MAX_TIMEOUTS, backoff,
+                    )
+                    time.sleep(backoff)
+                    total_waited += backoff
+                    backoff = min(backoff * 2, _AO3_LOGIN_BACKOFF_MAX)
+                    continue
+
+                logger.error("AO3 login request failed: %s", e)
+                return None
+
+            consecutive_timeouts = 0
+
+            if login_resp.status_code == 403:
+                logger.error("AO3 login blocked (403 Forbidden)")
+                return None
+
+            if login_resp.status_code != 429:
+                auth_cookies = []
+
+                for cookie in http.cookies.jar:
+                    auth_cookies.append({
+                        "name": cookie.name,
+                        "value": cookie.value,
+                        "domain": cookie.domain or ".archiveofourown.org",
+                        "path": cookie.path or "/",
+                    })
+
+                return auth_cookies
+
+            logger.warning("AO3 login rate limited (429). Retrying in %ds", backoff)
+            time.sleep(backoff)
+            total_waited += backoff
+            backoff = min(backoff * 2, _AO3_LOGIN_BACKOFF_MAX)
+
+        logger.error("AO3 login still failing after %ds of backoff", total_waited)
+        return None
+
+
 async def _prepare_ao3_flaresolverr_session(username: str, password: str, flaresolverr_url: str) -> bool:
     global _ao3_cookie_cache, _ao3_cookie_expires
 
@@ -190,34 +284,12 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
             token = token_match.group(1)
             cookie_header = "; ".join(f"{c['name']}={c['value']}" for c in fs_cookies)
 
-            login_resp = await client.post(
-                "https://archiveofourown.org/users/login",
-                data={
-                    "authenticity_token": token,
-                    "user[login]": username,
-                    "user[password]": password,
-                    "user[remember_me]": "1",
-                    "commit": "Log In",
-                },
-                headers={
-                    "Cookie": cookie_header,
-                    "User-Agent": user_agent,
-                    "Referer": "https://archiveofourown.org/users/login",
-                    "Origin": "https://archiveofourown.org",
-                },
-                follow_redirects=True,
+            auth_cookies = await asyncio.to_thread(
+                _ao3_curl_login, username, password, token, cookie_header, user_agent,
             )
 
-            auth_cookies = []
-
-            for resp in login_resp.history + [login_resp]:
-                for cookie in resp.cookies.jar:
-                    auth_cookies.append({
-                        "name": cookie.name,
-                        "value": cookie.value,
-                        "domain": cookie.domain or ".archiveofourown.org",
-                        "path": cookie.path or "/",
-                    })
+            if auth_cookies is None:
+                return False
 
             has_user_creds = any(c["name"] == "user_credentials" for c in auth_cookies)
 
@@ -336,6 +408,7 @@ async def download_fic(
     auth_type: str = "none",
     delay_ms: int = 2000,
 ) -> DownloadResult:
+    logger.info("Downloading fic from %s (site: %s)", url, site_key)
     os.makedirs(output_dir, exist_ok=True)
 
     from backend.core.config import settings as app_settings
@@ -536,6 +609,7 @@ async def update_fic(
     auth_type: str = "none",
     delay_ms: int = 2000,
 ) -> UpdateResult:
+    logger.info("Checking for updates: %s (site: %s)", url, site_key)
     import shutil
 
     os.makedirs(output_dir, exist_ok=True)

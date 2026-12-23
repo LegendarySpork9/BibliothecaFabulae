@@ -198,7 +198,7 @@ async def mark_all_read(db: AsyncSession) -> dict:
         .where(Notification.is_read == False)  # noqa: E712
         .values(is_read=True)
     )
-    await db.flush()
+    await db.commit()
 
     return {"success": True}
 

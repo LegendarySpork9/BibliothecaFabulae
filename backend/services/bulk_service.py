@@ -1,5 +1,6 @@
 # Load libraries
 import io
+import logging
 import os
 import zipfile
 
@@ -10,6 +11,8 @@ from backend.models.collection import fic_collections
 from backend.models.fic import Fic
 from backend.models.tag import fic_tags
 
+logger = logging.getLogger(__name__)
+
 
 # Sets favourite status on multiple fics
 async def bulk_set_favourite(
@@ -17,6 +20,7 @@ async def bulk_set_favourite(
     fic_ids: list[int],
     value: bool,
 ) -> int:
+    logger.info("Bulk %s %d fics", "favouriting" if value else "unfavouriting", len(fic_ids))
     count = 0
 
     for fic_id in fic_ids:
@@ -28,6 +32,14 @@ async def bulk_set_favourite(
             count += 1
 
     await db.flush()
+
+    if count:
+        try:
+            from backend.services.system_log_service import create_log
+            await create_log(db, "info", "bulk", f"Bulk {'favourited' if value else 'unfavourited'} {count} fics")
+
+        except Exception:
+            pass
 
     return count
 
@@ -154,6 +166,7 @@ async def bulk_remove_from_collection(
 async def bulk_delete_fics(db: AsyncSession, fic_ids: list[int]) -> int:
     from backend.services.fic_service import delete_fic
 
+    logger.info("Bulk deleting %d fics", len(fic_ids))
     count = 0
 
     for fic_id in fic_ids:
@@ -162,6 +175,14 @@ async def bulk_delete_fics(db: AsyncSession, fic_ids: list[int]) -> int:
             count += 1
 
         except ValueError:
+            pass
+
+    if count:
+        try:
+            from backend.services.system_log_service import create_log
+            await create_log(db, "info", "bulk", f"Bulk deleted {count} fics")
+            
+        except Exception:
             pass
 
     return count

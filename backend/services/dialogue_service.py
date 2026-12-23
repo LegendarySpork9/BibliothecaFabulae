@@ -22,6 +22,7 @@ async def process_chapter_dialogue(
     chapter_id: int,
     force: bool = False,
 ) -> dict:
+    logger.info("Dialogue processing started for chapter %d", chapter_id)
     result = await db.execute(
         select(ChapterNlpStatus).where(ChapterNlpStatus.chapter_id == chapter_id)
     )

@@ -530,6 +530,7 @@ async def delete_chapter_audio(
 
 # Deletes all cached audio for a fic, optionally filtered by type
 async def delete_fic_audio(db: AsyncSession, fic_id: int, audio_type: str | None = None) -> int:
+    logger.info("Deleting audio cache for fic %d%s", fic_id, f" (type: {audio_type})" if audio_type else "")
     query = select(AudioCache).where(AudioCache.fic_id == fic_id)
 
     if audio_type:

@@ -1,5 +1,6 @@
 # Load libraries
 import json
+import logging
 import time
 
 from sqlalchemy import func, select
@@ -7,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.collection import Collection, fic_collections
 from backend.models.fic import Fic
+
+logger = logging.getLogger(__name__)
 
 _series_scrape_cache: dict[int, float] = {}
 SERIES_SCRAPE_TTL = 3600
@@ -114,9 +117,17 @@ async def create_collection(
     name: str,
     description: str | None = None,
 ) -> dict:
+    logger.info("Creating collection: \"%s\"", name)
     col = Collection(name=name, description=description, collection_type="user")
     db.add(col)
     await db.flush()
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "collection", f"Collection created: \"{name}\"")
+
+    except Exception:
+        pass
 
     return {
         "id": col.id,
@@ -170,8 +181,17 @@ async def delete_collection(db: AsyncSession, collection_id: int) -> dict:
     if col is None:
         raise ValueError("Collection not found")
 
+    col_name = col.name
+    logger.info("Deleting collection: \"%s\" (id=%d)", col_name, collection_id)
     await db.delete(col)
     await db.flush()
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "collection", f"Collection deleted: \"{col_name}\"")
+        
+    except Exception:
+        pass
 
     return {"success": True}
 

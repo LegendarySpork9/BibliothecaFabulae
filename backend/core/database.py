@@ -67,6 +67,7 @@ async def init_db() -> None:
     import backend.models.saved_filter  # noqa: F401
     import backend.models.system_log  # noqa: F401
     import backend.models.audio  # noqa: F401
+    import backend.models.scanner  # noqa: F401
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)

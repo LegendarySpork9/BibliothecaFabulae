@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   Cpu,
   Download,
   FolderOpen,
@@ -21,10 +22,12 @@ import {
   Mail,
   Mic,
   Palette,
+  Radar,
   RefreshCw,
   ScrollText,
   Search,
   Settings,
+  Sparkles,
   Tags,
   UserCircle,
   Users,
@@ -55,6 +58,7 @@ export function Sidebar({
   const location = useLocation();
   const { logout } = useAuth();
   const [libraryExpanded, setLibraryExpanded] = useState(true);
+  const [discoverExpanded, setDiscoverExpanded] = useState(false);
   const [settingsExpanded, setSettingsExpanded] = useState(false);
 
   const { data: unreadData } = useQuery({
@@ -69,6 +73,9 @@ export function Sidebar({
     onClose();
     if (location.pathname.startsWith("/settings")) {
       setSettingsExpanded(true);
+    }
+    if (location.pathname.startsWith("/discover")) {
+      setDiscoverExpanded(true);
     }
   }, [location.pathname, onClose]);
 
@@ -149,6 +156,46 @@ export function Sidebar({
             />
           )}
 
+          {!collapsed ? (
+            <div>
+              <button
+                onClick={() => setDiscoverExpanded(!discoverExpanded)}
+                className="flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
+              >
+                <Compass className="h-5 w-5 shrink-0" />
+                <span className="flex-1 text-left">Discover</span>
+                {discoverExpanded ? (
+                  <ChevronDown className="h-4 w-4" />
+                ) : (
+                  <ChevronRight className="h-4 w-4" />
+                )}
+              </button>
+              {discoverExpanded && (
+                <div className="ml-6 mt-1 space-y-0.5">
+                  <SidebarLink
+                    to="/discover"
+                    icon={Sparkles}
+                    label="New Works Feed"
+                    collapsed={false}
+                  />
+                  <SidebarLink
+                    to="/discover/tags"
+                    icon={Tags}
+                    label="Tracked Tags"
+                    collapsed={false}
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            <SidebarLink
+              to="/discover"
+              icon={Compass}
+              label="Discover"
+              collapsed={collapsed}
+            />
+          )}
+
           <SidebarLink
             to="/search"
             icon={Search}
@@ -212,6 +259,7 @@ export function Sidebar({
                   <SidebarLink to="/settings/voices" icon={Mic} label="Voices" collapsed={false} />
                   <SidebarLink to="/settings/aliases" icon={Link2} label="Aliases" collapsed={false} />
                   <SidebarLink to="/settings/pronunciation" icon={Languages} label="Pronunciation" collapsed={false} />
+                  <SidebarLink to="/settings/scanner" icon={Radar} label="Scanner" collapsed={false} />
                   <SidebarLink to="/settings/theme" icon={Palette} label="Theme" collapsed={false} />
                   <SidebarLink to="/settings/storage" icon={HardDrive} label="Storage" collapsed={false} />
                   <SidebarLink to="/settings/smtp" icon={Mail} label="SMTP" collapsed={false} />

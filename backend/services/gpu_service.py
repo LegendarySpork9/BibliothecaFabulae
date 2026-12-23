@@ -49,6 +49,7 @@ async def update_gpu_config(
     worker_url: str | None = None,
     api_key: str | None = None,
 ) -> dict:
+    logger.info("Updating GPU config: mode=%s", mode)
     config = await _get_config(db)
 
     if mode is not None:

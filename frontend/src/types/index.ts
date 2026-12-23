@@ -14,6 +14,10 @@ export interface AppSettings {
   smtp_use_tls: boolean;
   smtp_from_address: string | null;
   smtp_to_address: string | null;
+  graph_tenant_id: string | null;
+  graph_client_id: string | null;
+  graph_sender_address: string | null;
+  graph_client_secret_configured: boolean;
   backup_location: string | null;
   backup_schedule: string | null;
   cloudflare_trust_enabled: boolean;

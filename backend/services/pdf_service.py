@@ -690,8 +690,22 @@ async def generate_pdf(
     except Exception:
         if os.path.exists(temp_path):
             os.unlink(temp_path)
+
+        try:
+            from backend.services.system_log_service import create_log
+            await create_log(db, "error", "export", f"PDF generation failed: \"{fic.title}\"")
             
+        except Exception:
+            pass
+
         raise
+
+    try:
+        from backend.services.system_log_service import create_log
+        await create_log(db, "info", "export", f"PDF generated: \"{fic.title}\" ({len(chapters_db)} chapters, {options.page_size})")
+
+    except Exception:
+        pass
 
     safe_title = re.sub(r'[^\w\s\-]', '', fic.title or '').strip()[:100]
     filename = safe_title + ".pdf" if safe_title else "fic-" + str(fic_id) + ".pdf"

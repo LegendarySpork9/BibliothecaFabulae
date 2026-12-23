@@ -49,9 +49,11 @@ def decrypt(
 ) -> str:
     try:
         return _decrypt_with_key(ciphertext_b64, key_material)
+    
     except Exception:
         if fallback_key:
             return _decrypt_with_key(ciphertext_b64, fallback_key)
+        
         raise
 
 
@@ -74,6 +76,7 @@ def rotate_value(
     try:
         _decrypt_with_key(ciphertext_b64, current_key)
         return ciphertext_b64, False
+    
     except Exception:
         pass
 

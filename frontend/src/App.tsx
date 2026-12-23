@@ -18,7 +18,7 @@ import { AccountSettingsPage } from "./pages/settings/AccountSettingsPage";
 import { BackupSettingsPage } from "./pages/settings/BackupSettingsPage";
 import { NotificationPrefsPage } from "./pages/settings/NotificationPrefsPage";
 import { SettingsLayout } from "./pages/settings/SettingsLayout";
-import { SmtpSettingsPage } from "./pages/settings/SmtpSettingsPage";
+import { EmailSettingsPage } from "./pages/settings/EmailSettingsPage";
 import { SourcesSettingsPage } from "./pages/settings/SourcesSettingsPage";
 import { StorageSettingsPage } from "./pages/settings/StorageSettingsPage";
 import { SyncSettingsPage } from "./pages/settings/SyncSettingsPage";
@@ -37,6 +37,9 @@ import { SpeakerAliasesPage } from "./pages/settings/SpeakerAliasesPage";
 import { VoiceProfilesPage } from "./pages/settings/VoiceProfilesPage";
 import { CharactersPage } from "./pages/CharactersPage";
 import { PronunciationPage } from "./pages/settings/PronunciationPage";
+import { ScannerSettingsPage } from "./pages/settings/ScannerSettingsPage";
+import { DiscoveryFeedPage } from "./pages/DiscoveryFeedPage";
+import { TrackedTagsPage } from "./pages/TrackedTagsPage";
 import { SetupWizard } from "./pages/setup/SetupWizard";
 
 const queryClient = new QueryClient({
@@ -83,6 +86,8 @@ function App() {
                   <Route path="/dashboard" element={<DashboardPage />} />
                   <Route path="/sites" element={<SitesPage />} />
                   <Route path="/downloads" element={<DownloadsPage />} />
+                  <Route path="/discover" element={<DiscoveryFeedPage />} />
+                  <Route path="/discover/tags" element={<TrackedTagsPage />} />
                   <Route path="/search" element={<SearchPage />} />
                   <Route path="/library/collections" element={<CollectionsPage />} />
                   <Route path="/library/bulk" element={<BulkOperationsPage />} />
@@ -103,7 +108,7 @@ function App() {
                     <Route path="theme" element={<ThemeSettingsPage />} />
                     <Route path="account" element={<AccountSettingsPage />} />
                     <Route path="backup" element={<BackupSettingsPage />} />
-                    <Route path="smtp" element={<SmtpSettingsPage />} />
+                    <Route path="smtp" element={<EmailSettingsPage />} />
                     <Route path="sources" element={<SourcesSettingsPage />} />
                     <Route path="sync" element={<SyncSettingsPage />} />
                     <Route
@@ -121,6 +126,7 @@ function App() {
                     <Route path="voices" element={<VoiceProfilesPage />} />
                     <Route path="aliases" element={<SpeakerAliasesPage />} />
                     <Route path="pronunciation" element={<PronunciationPage />} />
+                    <Route path="scanner" element={<ScannerSettingsPage />} />
                   </Route>
                   <Route
                     path="/"

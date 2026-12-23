@@ -449,3 +449,108 @@ async def test_storage_warnings_returns_list(
 
     data = response.json()
     assert isinstance(data, list)
+
+
+# Test that PATCH /api/settings/graph-api saves Graph API configuration
+@pytest.mark.asyncio
+async def test_patch_graph_api(client: AsyncClient, db_session: AsyncSession):
+    headers = await _authenticated_headers(db_session)
+
+    response = await client.patch(
+        "/api/settings/graph-api",
+        json={
+            "graph_tenant_id": "tenant-123",
+            "graph_client_id": "client-456",
+            "graph_client_secret": "secret-789",
+            "graph_sender_address": "sender@example.com",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 200
+    assert response.json()["configured"] is True
+
+
+# Test that PATCH /api/settings/graph-api persists in settings
+@pytest.mark.asyncio
+async def test_patch_graph_api_persists(client: AsyncClient, db_session: AsyncSession):
+    headers = await _authenticated_headers(db_session)
+
+    await client.patch(
+        "/api/settings/graph-api",
+        json={
+            "graph_tenant_id": "tenant-123",
+            "graph_client_id": "client-456",
+            "graph_client_secret": "secret-789",
+            "graph_sender_address": "sender@example.com",
+        },
+        headers=headers,
+    )
+
+    response = await client.get("/api/settings", headers=headers)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["graph_tenant_id"] == "tenant-123"
+    assert data["graph_client_id"] == "client-456"
+    assert data["graph_sender_address"] == "sender@example.com"
+    assert data["graph_client_secret_configured"] is True
+
+
+# Test that PATCH /api/settings/graph-api without secret preserves existing secret
+@pytest.mark.asyncio
+async def test_patch_graph_api_preserves_secret(client: AsyncClient, db_session: AsyncSession):
+    headers = await _authenticated_headers(db_session)
+
+    await client.patch(
+        "/api/settings/graph-api",
+        json={
+            "graph_tenant_id": "tenant-123",
+            "graph_client_id": "client-456",
+            "graph_client_secret": "secret-789",
+            "graph_sender_address": "sender@example.com",
+        },
+        headers=headers,
+    )
+
+    await client.patch(
+        "/api/settings/graph-api",
+        json={
+            "graph_tenant_id": "tenant-updated",
+            "graph_client_id": "client-456",
+            "graph_sender_address": "sender@example.com",
+        },
+        headers=headers,
+    )
+
+    response = await client.get("/api/settings", headers=headers)
+    data = response.json()
+    assert data["graph_tenant_id"] == "tenant-updated"
+    assert data["graph_client_secret_configured"] is True
+
+
+# Test that POST /api/settings/graph-api/test returns failure when not configured
+@pytest.mark.asyncio
+async def test_graph_api_test_unconfigured(client: AsyncClient, db_session: AsyncSession):
+    headers = await _authenticated_headers(db_session)
+
+    response = await client.post("/api/settings/graph-api/test", headers=headers)
+    assert response.status_code == 200
+
+    data = response.json()
+    assert data["success"] is False
+    assert data["message"] == "Graph API not configured"
+
+
+# Test that PATCH /api/settings/graph-api without auth returns 401 or 403
+@pytest.mark.asyncio
+async def test_patch_graph_api_unauthenticated(client: AsyncClient, db_session: AsyncSession):
+    response = await client.patch(
+        "/api/settings/graph-api",
+        json={
+            "graph_tenant_id": "tenant-123",
+            "graph_client_id": "client-456",
+            "graph_client_secret": "secret-789",
+            "graph_sender_address": "sender@example.com",
+        },
+    )
+    assert response.status_code in (401, 403)

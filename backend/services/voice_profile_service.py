@@ -107,6 +107,7 @@ async def create_voice_profile(
     source_metadata: str | None = None,
     clip_duration: float = 0.0,
 ) -> dict:
+    logger.info("Creating voice profile: \"%s\"", name)
     profile = VoiceProfile(
         name=name,
         reference_clip_path=clip_path,
@@ -230,6 +231,7 @@ async def delete_voice_profile(db: AsyncSession, profile_id: int) -> bool:
         return False
 
     profile_name = profile.name
+    logger.info("Deleting voice profile: \"%s\" (id=%d)", profile_name, profile_id)
     profile_dir = os.path.dirname(profile.reference_clip_path)
 
     if os.path.isdir(profile_dir):

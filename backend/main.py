@@ -32,6 +32,7 @@ from backend.api.voice_profiles import router as voice_profiles_router
 from backend.api.demucs import router as demucs_router
 from backend.api.game_voices import router as game_voices_router
 from backend.api.pronunciation import router as pronunciation_router
+from backend.api.scanner import router as scanner_router
 from backend.core.config import settings, validate_secrets
 from backend.core.database import init_db
 from backend.core.logging_config import setup_logging
@@ -143,6 +144,7 @@ app.include_router(voice_profiles_router)
 app.include_router(demucs_router)
 app.include_router(game_voices_router)
 app.include_router(pronunciation_router)
+app.include_router(scanner_router)
 
 # SPA static file serving
 frontend_build = os.path.join(os.path.dirname(__file__), "..", "frontend", "build")

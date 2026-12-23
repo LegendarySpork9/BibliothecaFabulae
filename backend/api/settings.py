@@ -7,7 +7,7 @@ from backend.api.dependencies import get_current_user
 from backend.core.database import get_db
 from backend.core.security import limiter
 from backend.models.user import User
-from backend.services.email_service import test_smtp_connection
+from backend.services.email_service import test_graph_connection, test_smtp_connection
 from backend.services.settings_service import (
     change_password,
     confirm_new_totp,
@@ -15,6 +15,7 @@ from backend.services.settings_service import (
     get_settings,
     regenerate_totp,
     update_backup,
+    update_graph_api,
     update_remember_device,
     update_smtp,
     update_storage_path,
@@ -82,7 +83,15 @@ class TotpRegenerateResponse(BaseModel):
     qr_code_base64: str
 
 
-# SMTP connection test result
+# Graph API configuration update request body
+class GraphApiUpdateRequest(BaseModel):
+    graph_tenant_id: str
+    graph_client_id: str
+    graph_client_secret: str | None = None
+    graph_sender_address: str
+
+
+# SMTP and Graph API connection test result
 class SmtpTestResponse(BaseModel):
     success: bool
     message: str
@@ -168,6 +177,40 @@ async def settings_smtp_test(
     db: AsyncSession = Depends(get_db),
 ):
     return await test_smtp_connection(db)
+
+
+# Update the Graph API email configuration
+@router.patch("/settings/graph-api")
+@limiter.limit("5/minute")
+async def patch_graph_api(
+    request: Request,
+    body: GraphApiUpdateRequest,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        return await update_graph_api(
+            db,
+            tenant_id=body.graph_tenant_id,
+            client_id=body.graph_client_id,
+            client_secret=body.graph_client_secret,
+            sender_address=body.graph_sender_address,
+        )
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+
+# Test the saved Graph API connection settings
+@router.post("/settings/graph-api/test", response_model=SmtpTestResponse)
+async def settings_graph_api_test(
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await test_graph_connection(db)
 
 
 # Update backup location and schedule
