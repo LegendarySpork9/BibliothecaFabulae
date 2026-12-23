@@ -1,7 +1,8 @@
-import { Bookmark, ChevronDown, ChevronUp, Save, Trash2, X } from "lucide-react";
+import { Bookmark, ChevronDown, ChevronUp, Save, Sparkles, Trash2, X } from "lucide-react";
 import { useContext, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { createCollection } from "../../api/collections";
 import { getFilterOptions, type FilterOptions } from "../../api/fics";
 import {
   createSavedFilter,
@@ -74,6 +75,7 @@ interface FilterPanelProps {
   filters: FilterState;
   onChange: (filters: FilterState) => void;
   onClose: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 function Section({
@@ -106,10 +108,12 @@ function Section({
   );
 }
 
-export function FilterPanel({ filters, onChange, onClose }: FilterPanelProps) {
+export function FilterPanel({ filters, onChange, onClose, onNavigate }: FilterPanelProps) {
   const { showToast } = useContext(ToastContext);
   const queryClient = useQueryClient();
   const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [smartSaveModalOpen, setSmartSaveModalOpen] = useState(false);
+  const [smartSaveName, setSmartSaveName] = useState("");
   const [loadModalOpen, setLoadModalOpen] = useState(false);
   const [saveName, setSaveName] = useState("");
   const [draft, setDraft] = useState<FilterState>({ ...filters });
@@ -167,6 +171,24 @@ export function FilterPanel({ filters, onChange, onClose }: FilterPanelProps) {
     onError: () => showToast("Failed to delete filter", "error"),
   });
 
+  const smartSaveMutation = useMutation({
+    mutationFn: () =>
+      createCollection(
+        smartSaveName.trim(),
+        undefined,
+        "smart",
+        JSON.stringify(draft)
+      ),
+    onSuccess: (col) => {
+      queryClient.invalidateQueries({ queryKey: ["collections"] });
+      showToast("Smart collection created", "success");
+      setSmartSaveModalOpen(false);
+      setSmartSaveName("");
+      onNavigate?.(`/collections/${col.id}?from=/library/collections`);
+    },
+    onError: () => showToast("Failed to create smart collection", "error"),
+  });
+
 
   const update = (partial: Partial<FilterState>) => {
     setDraft((prev) => ({ ...prev, ...partial }));
@@ -222,6 +244,13 @@ export function FilterPanel({ filters, onChange, onClose }: FilterPanelProps) {
           >
             <Save className="h-3.5 w-3.5" />
             Save
+          </button>
+          <button
+            onClick={() => setSmartSaveModalOpen(true)}
+            className="flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg border border-purple-300 dark:border-purple-600 bg-purple-50 dark:bg-purple-900/20 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/40 transition-colors"
+          >
+            <Sparkles className="h-3.5 w-3.5" />
+            Smart Collection
           </button>
           <button
             onClick={clearFilters}
@@ -447,6 +476,43 @@ export function FilterPanel({ filters, onChange, onClose }: FilterPanelProps) {
                 className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 disabled:opacity-50 transition-colors"
               >
                 Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {smartSaveModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-white dark:bg-gray-800 rounded-lg shadow-xl w-full max-w-sm mx-4 p-6">
+            <h3 className="text-lg font-semibold text-gray-900 dark:text-gray-100 mb-4 flex items-center gap-2">
+              <Sparkles className="h-5 w-5 text-purple-500" />
+              Save as Smart Collection
+            </h3>
+            <input
+              type="text"
+              value={smartSaveName}
+              onChange={(e) => setSmartSaveName(e.target.value)}
+              placeholder="Collection name..."
+              className="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 px-3 py-2 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500 mb-4"
+              autoFocus
+            />
+            <p className="text-xs text-gray-500 dark:text-gray-400 mb-4">
+              The current filters will be saved as a smart collection that auto-populates with matching fics.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                onClick={() => setSmartSaveModalOpen(false)}
+                className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-gray-100 dark:bg-gray-700 rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => smartSaveMutation.mutate()}
+                disabled={!smartSaveName.trim() || smartSaveMutation.isPending}
+                className="px-4 py-2 text-sm font-medium text-white bg-purple-600 rounded-lg hover:bg-purple-700 disabled:opacity-50 transition-colors"
+              >
+                Create
               </button>
             </div>
           </div>

@@ -11,6 +11,7 @@ import {
   getCollection,
   getCollections,
   toggleCollectionFavourite,
+  updateCollection,
 } from "../collections";
 
 describe("collections API", () => {
@@ -56,6 +57,8 @@ describe("collections API", () => {
     expect(client.post).toHaveBeenCalledWith("/collections", {
       name: "Epic Fantasy",
       description: "My favourite epics",
+      collection_type: "user",
+      filter_rule: undefined,
     });
     expect(result).toEqual(mockCollection);
   });
@@ -77,5 +80,33 @@ describe("collections API", () => {
 
     expect(client.patch).toHaveBeenCalledWith("/collections/7/favourite");
     expect(result).toEqual({ is_favourite: true });
+  });
+
+  it("createCollection sends smart collection params", async () => {
+    const mockCollection = { id: 2, name: "Smart Col" };
+    vi.mocked(client.post).mockResolvedValueOnce({ data: mockCollection });
+
+    const rule = '{"is_complete":"true"}';
+    const result = await createCollection("Smart Col", "Auto", "smart", rule);
+
+    expect(client.post).toHaveBeenCalledWith("/collections", {
+      name: "Smart Col",
+      description: "Auto",
+      collection_type: "smart",
+      filter_rule: rule,
+    });
+    expect(result).toEqual(mockCollection);
+  });
+
+  it("updateCollection sends filter_rule", async () => {
+    const mockCollection = { id: 3, name: "Updated" };
+    vi.mocked(client.patch).mockResolvedValueOnce({ data: mockCollection });
+
+    const rule = '{"rating":"Explicit"}';
+    await updateCollection(3, { filter_rule: rule });
+
+    expect(client.patch).toHaveBeenCalledWith("/collections/3", {
+      filter_rule: rule,
+    });
   });
 });

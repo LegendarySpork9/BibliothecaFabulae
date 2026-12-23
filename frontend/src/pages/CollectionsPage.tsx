@@ -1,10 +1,11 @@
-import { FolderOpen, Heart, Plus, Settings } from "lucide-react";
-import { useState } from "react";
+import { ChevronDown, FolderOpen, Heart, Plus, Settings, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { getCollections, toggleCollectionFavourite, type Collection } from "../api/collections";
 import { CreateCollectionModal } from "../components/collections/CreateCollectionModal";
+import { CreateSmartCollectionModal } from "../components/collections/CreateSmartCollectionModal";
 import { GridSkeleton } from "../components/ui/LoadingSkeleton";
 
 const SOURCE_COLORS: Record<string, string> = {
@@ -16,9 +17,11 @@ const SOURCE_COLORS: Record<string, string> = {
 };
 
 function CollectionCard({ collection, onToggleFavourite }: { collection: Collection; onToggleFavourite: (id: number) => void }) {
-  const gradient = collection.collection_type === "source" && collection.source_site
-    ? SOURCE_COLORS[collection.source_site] || "from-gray-700 to-gray-900"
-    : "from-indigo-700 to-indigo-900";
+  const gradient = collection.collection_type === "smart"
+    ? "from-purple-600 to-purple-900"
+    : collection.collection_type === "source" && collection.source_site
+      ? SOURCE_COLORS[collection.source_site] || "from-gray-700 to-gray-900"
+      : "from-indigo-700 to-indigo-900";
 
   const meta = collection.metadata;
 
@@ -43,7 +46,12 @@ function CollectionCard({ collection, onToggleFavourite }: { collection: Collect
         <div className="relative z-10 w-full">
           <div className="flex items-start justify-between">
             <div className="min-w-0 flex-1">
-              {collection.collection_type === "source" ? (
+              {collection.collection_type === "smart" ? (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] rounded bg-black/40 text-white mb-1">
+                  <Sparkles className="h-2.5 w-2.5" />
+                  Smart
+                </span>
+              ) : collection.collection_type === "source" ? (
                 <span className="inline-block px-1.5 py-0.5 text-[10px] rounded bg-black/40 text-white mb-1">
                   {collection.source_site?.toUpperCase()}
                 </span>
@@ -101,7 +109,20 @@ function CollectionCard({ collection, onToggleFavourite }: { collection: Collect
 
 export function CollectionsPage() {
   const [showCreate, setShowCreate] = useState(false);
+  const [showCreateSmart, setShowCreateSmart] = useState(false);
+  const [showDropdown, setShowDropdown] = useState(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
+
+  useEffect(() => {
+    const handler = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
 
   const { data: collections = [], isLoading } = useQuery({
     queryKey: ["collections"],
@@ -137,6 +158,9 @@ export function CollectionsPage() {
   const userCollections = collections.filter(
     (c: Collection) => c.collection_type === "user" && !c.is_favourite
   );
+  const smartCollections = collections.filter(
+    (c: Collection) => c.collection_type === "smart" && !c.is_favourite
+  );
 
   return (
     <div className="space-y-6">
@@ -157,13 +181,34 @@ export function CollectionsPage() {
           >
             <Settings className="h-5 w-5" />
           </Link>
-          <button
-            onClick={() => setShowCreate(true)}
-            className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
-          >
-            <Plus className="h-4 w-4" />
-            New Collection
-          </button>
+          <div className="relative" ref={dropdownRef}>
+            <button
+              onClick={() => setShowDropdown(!showDropdown)}
+              className="flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition-colors"
+            >
+              <Plus className="h-4 w-4" />
+              New Collection
+              <ChevronDown className="h-3.5 w-3.5" />
+            </button>
+            {showDropdown && (
+              <div className="absolute right-0 mt-1 w-52 bg-white dark:bg-gray-800 rounded-lg shadow-lg border border-gray-200 dark:border-gray-700 z-20 py-1">
+                <button
+                  onClick={() => { setShowDropdown(false); setShowCreate(true); }}
+                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  Manual Collection
+                </button>
+                <button
+                  onClick={() => { setShowDropdown(false); setShowCreateSmart(true); }}
+                  className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-purple-700 dark:text-purple-300 hover:bg-gray-50 dark:hover:bg-gray-700"
+                >
+                  <Sparkles className="h-4 w-4" />
+                  Smart Collection
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -211,6 +256,20 @@ export function CollectionsPage() {
             </div>
           )}
 
+          {smartCollections.length > 0 && (
+            <div>
+              <h2 className="text-sm font-semibold uppercase tracking-wider text-purple-500 dark:text-purple-400 mb-3 flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5" />
+                Smart Collections
+              </h2>
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
+                {smartCollections.map((col: Collection) => (
+                  <CollectionCard key={col.id} collection={col} onToggleFavourite={(id) => favouriteMutation.mutate(id)} />
+                ))}
+              </div>
+            </div>
+          )}
+
           {userCollections.length > 0 && (
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-3">
@@ -229,6 +288,12 @@ export function CollectionsPage() {
       {showCreate && (
         <CreateCollectionModal
           onClose={() => setShowCreate(false)}
+        />
+      )}
+
+      {showCreateSmart && (
+        <CreateSmartCollectionModal
+          onClose={() => setShowCreateSmart(false)}
         />
       )}
     </div>

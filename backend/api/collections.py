@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import os
 import shutil
 
@@ -28,11 +29,14 @@ router = APIRouter(prefix="/api/collections", tags=["collections"])
 class CreateCollectionRequest(BaseModel):
     name: str
     description: str | None = None
+    collection_type: str = "user"
+    filter_rule: str | None = None
 
 
 class UpdateCollectionRequest(BaseModel):
     name: str | None = None
     description: str | None = None
+    filter_rule: str | None = None
 
 
 @router.get("")
@@ -50,7 +54,33 @@ async def create_new_collection(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await create_collection(db, body.name, body.description)
+    if body.collection_type not in ("user", "smart"):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="collection_type must be 'user' or 'smart'",
+        )
+
+    if body.collection_type == "smart":
+        if not body.filter_rule:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="filter_rule is required for smart collections",
+            )
+
+        try:
+            json.loads(body.filter_rule)
+
+        except (json.JSONDecodeError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="filter_rule must be valid JSON",
+            )
+
+    return await create_collection(
+        db, body.name, body.description,
+        collection_type=body.collection_type,
+        filter_rule=body.filter_rule,
+    )
 
 
 @router.get("/{collection_id}")
@@ -76,9 +106,20 @@ async def update_existing_collection(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
+    if body.filter_rule is not None:
+        try:
+            json.loads(body.filter_rule)
+            
+        except (json.JSONDecodeError, TypeError):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="filter_rule must be valid JSON",
+            )
+
     try:
         return await update_collection(
-            db, collection_id, name=body.name, description=body.description
+            db, collection_id, name=body.name, description=body.description,
+            filter_rule=body.filter_rule,
         )
 
     except ValueError as e:
@@ -137,10 +178,9 @@ async def add_fic(
         return await add_fic_to_collection(db, collection_id, fic_id)
 
     except ValueError as e:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=str(e),
-        )
+        msg = str(e)
+        code = status.HTTP_400_BAD_REQUEST if "smart collection" in msg else status.HTTP_404_NOT_FOUND
+        raise HTTPException(status_code=code, detail=msg)
 
 
 @router.delete("/{collection_id}/fics/{fic_id}")
@@ -150,7 +190,13 @@ async def remove_fic(
     _user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    return await remove_fic_from_collection(db, collection_id, fic_id)
+    try:
+        return await remove_fic_from_collection(db, collection_id, fic_id)
+
+    except ValueError as e:
+        msg = str(e)
+        code = status.HTTP_400_BAD_REQUEST if "smart collection" in msg else status.HTTP_404_NOT_FOUND
+        raise HTTPException(status_code=code, detail=msg)
 
 
 @router.get("/{collection_id}/fics")

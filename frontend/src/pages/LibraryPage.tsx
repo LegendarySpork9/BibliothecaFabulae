@@ -6,7 +6,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useContext, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { FicCard } from "../components/fics/FicCard";
@@ -24,6 +24,7 @@ import { checkAllFicUpdates, getFics, getUpdateStatus, importFic } from "../api/
 export function LibraryPage() {
   const { showToast } = useContext(ToastContext);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
   const [showImport, setShowImport] = useState(false);
@@ -206,6 +207,7 @@ export function LibraryPage() {
           filters={filters}
           onChange={handleFilterChange}
           onClose={() => setShowFilters(false)}
+          onNavigate={(path) => navigate(path)}
         />
       )}
 
