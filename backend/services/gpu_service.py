@@ -49,7 +49,7 @@ async def update_gpu_config(
     worker_url: str | None = None,
     api_key: str | None = None,
 ) -> dict:
-    logger.info("Updating GPU config: mode=%s", mode)
+    logger.info("Updating GPU config: mode=%s", mode, extra={"event_type": "gpu"})
     config = await _get_config(db)
 
     if mode is not None:
@@ -67,8 +67,7 @@ async def update_gpu_config(
     config.updated_at = utcnow()
     await db.flush()
 
-    from backend.services.system_log_service import create_log
-    await create_log(db, "info", "gpu", f"GPU config updated: mode={config.mode}")
+    logger.info("GPU config updated: mode=%s", config.mode, extra={"event_type": "gpu"})
 
     return await get_gpu_config(db)
 

@@ -77,7 +77,7 @@ SITE_KEY_TO_DOMAIN = {
 }
 
 
-FLARESOLVERR_SESSION_NAME = "FanFicFareSession"
+FLARESOLVERR_SESSION_NAME = f"FanFicFareSession_{os.getpid()}"
 
 
 async def _inject_cookies_into_flaresolverr_session(

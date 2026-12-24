@@ -13,7 +13,6 @@ from backend.models.settings import Settings
 from backend.models.source import BookmarkSyncState, Source
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
-from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ class SyncResult:
 async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
     result = SyncResult()
 
-    await create_log(db, "info", "sync", "AO3 sync started", source_site="ao3")
+    logger.info("AO3 sync started", extra={"event_type": "sync", "source_site": "ao3"})
 
     source_row = await db.execute(select(Source).where(Source.id == source_id))
     source = source_row.scalar_one_or_none()
@@ -323,10 +322,11 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
             await db.flush()
             await db.commit()
 
-            await create_log(db, "info", "sync", "AO3 sync cancelled", source_site="ao3",
-                             details=json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived}))
-            await db.flush()
-            await db.commit()
+            logger.info(
+                "AO3 sync cancelled",
+                extra={"event_type": "sync", "source_site": "ao3",
+                       "details": json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived})},
+            )
 
             await create_notification(
                 db, type="sync_complete",
@@ -403,10 +403,10 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                 "errors": result.errors[:5],
             }
 
-            await create_log(db, "info", "sync", f"AO3 sync complete: {summary}", source_site="ao3",
-                             details=json.dumps(log_details))
-            await db.flush()
-            await db.commit()
+            logger.info(
+                "AO3 sync complete: %s", summary,
+                extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps(log_details)},
+            )
 
             sync_state.sync_message = f"Finalising — sending notification"
             await db.flush()
@@ -434,7 +434,7 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
             await db.commit()
 
     except Exception as e:
-        logger.exception("AO3 bookmark sync failed")
+        logger.exception("AO3 bookmark sync failed", extra={"event_type": "sync", "source_site": "ao3"})
         result.success = False
         result.errors.append(str(e))
 
@@ -442,8 +442,10 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
         sync_state.sync_message = str(e)
         await db.flush()
 
-        await create_log(db, "error", "sync", f"AO3 sync failed: {e}", source_site="ao3",
-                         details=json.dumps({"error": str(e)}))
+        logger.error(
+            "AO3 sync failed: %s", e,
+            extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"error": str(e)})},
+        )
 
         await create_notification(
             db, type="sync_failed",

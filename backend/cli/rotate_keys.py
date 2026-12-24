@@ -75,11 +75,48 @@ def run(dry_run: bool = False) -> None:
                 print(f"  FAILED: users.totp_secret_encrypted for {username}: {e}")
 
         rows = session.execute(
-            text("SELECT id, smtp_password_encrypted FROM settings")
+            text("SELECT id, smtp_password_encrypted, graph_client_secret_encrypted FROM settings")
         ).fetchall()
 
         for row in rows:
-            settings_id, encrypted_val = row
+            settings_id = row[0]
+
+            for col_idx, col_name in [(1, "smtp_password_encrypted"), (2, "graph_client_secret_encrypted")]:
+                encrypted_val = row[col_idx]
+
+                if not encrypted_val:
+                    continue
+
+                try:
+                    new_val, changed = rotate_value(
+                        encrypted_val,
+                        settings.ENCRYPTION_KEY,
+                        settings.ENCRYPTION_KEY_PREVIOUS,
+                    )
+
+                    if changed:
+                        if not dry_run:
+                            session.execute(
+                                text(f"UPDATE settings SET {col_name} = :val WHERE id = :id"),
+                                {"val": new_val, "id": settings_id},
+                            )
+
+                        rotated += 1
+                        print(f"  Rotated: settings.{col_name} (id={settings_id})")
+
+                    else:
+                        print(f"  Skipped: settings.{col_name} (id={settings_id}, already current)")
+
+                except Exception as e:
+                    errors += 1
+                    print(f"  FAILED: settings.{col_name} (id={settings_id}): {e}")
+
+        rows = session.execute(
+            text("SELECT id, site_key, auth_data_encrypted FROM sources")
+        ).fetchall()
+
+        for row in rows:
+            source_id, site_key, encrypted_val = row
 
             if not encrypted_val:
                 continue
@@ -94,21 +131,19 @@ def run(dry_run: bool = False) -> None:
                 if changed:
                     if not dry_run:
                         session.execute(
-                            text(
-                                "UPDATE settings SET smtp_password_encrypted = :val WHERE id = :id"
-                            ),
-                            {"val": new_val, "id": settings_id},
+                            text("UPDATE sources SET auth_data_encrypted = :val WHERE id = :id"),
+                            {"val": new_val, "id": source_id},
                         )
 
                     rotated += 1
-                    print(f"  Rotated: settings.smtp_password_encrypted (id={settings_id})")
+                    print(f"  Rotated: sources.auth_data_encrypted for {site_key} (id={source_id})")
 
                 else:
-                    print(f"  Skipped: settings.smtp_password_encrypted (id={settings_id}, already current)")
+                    print(f"  Skipped: sources.auth_data_encrypted for {site_key} (id={source_id}, already current)")
 
             except Exception as e:
                 errors += 1
-                print(f"  FAILED: settings.smtp_password_encrypted (id={settings_id}): {e}")
+                print(f"  FAILED: sources.auth_data_encrypted for {site_key} (id={source_id}): {e}")
 
         if not dry_run:
             session.commit()

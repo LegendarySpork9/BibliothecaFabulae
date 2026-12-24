@@ -274,7 +274,7 @@ async def trigger_poll(
     if is_poll_running():
         raise HTTPException(status_code=409, detail="A poll is already running")
 
-    logger.info("Manual scanner poll triggered by user %s", user.username)
+    logger.info("Manual scanner poll triggered by user %s", user.username, extra={"event_type": "scanner"})
 
     async def _run_poll_background():
         from backend.core.database import async_session
@@ -285,19 +285,11 @@ async def trigger_poll(
                 new_count, enriched = await run_poll_cycle(session)
                 await session.commit()
 
-                try:
-                    from backend.services.system_log_service import create_log
-                    await create_log(session, "info", "scanner", f"Manual poll: {new_count} new, {enriched} enriched")
-                    await session.commit()
-                    
-                except Exception:
-                    await session.rollback()
-
-                logger.info("Manual scanner poll complete: %d new, %d enriched", new_count, enriched)
+                logger.info("Manual poll complete: %d new, %d enriched", new_count, enriched, extra={"event_type": "scanner"})
 
             except Exception:
                 await session.rollback()
-                logger.exception("Manual scanner poll failed")
+                logger.exception("Manual scanner poll failed", extra={"event_type": "scanner"})
 
     import asyncio
     asyncio.ensure_future(_run_poll_background())

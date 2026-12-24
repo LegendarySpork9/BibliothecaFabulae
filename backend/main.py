@@ -35,7 +35,7 @@ from backend.api.pronunciation import router as pronunciation_router
 from backend.api.scanner import router as scanner_router
 from backend.core.config import settings, validate_secrets
 from backend.core.database import init_db
-from backend.core.logging_config import setup_logging
+from backend.core.logging_config import attach_db_handler, setup_logging
 from backend.core.security import limiter
 
 
@@ -46,8 +46,13 @@ async def lifespan(app: FastAPI):
     setup_logging()
     await init_db()
 
-    from backend.core.scheduler import init_scheduler, scheduler
     from backend.core.database import async_session
+    attach_db_handler(async_session)
+
+    from backend.core.cloudflare import load_cloudflare_ips
+    load_cloudflare_ips()
+
+    from backend.core.scheduler import init_scheduler, scheduler
     await init_scheduler(async_session)
     scheduler.start()
 

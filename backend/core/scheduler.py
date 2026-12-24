@@ -80,6 +80,7 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
     _add_job("audio_cache_cleanup", _run_audio_cache_cleanup, "0 5 * * *")
     _add_job("audio_preview_cleanup", _run_audio_preview_cleanup, "0 * * * *")
     _add_job("gpu_queue_processor", _run_gpu_queue_processor, "*/5 * * * *")
+    _add_job("storage_check", _run_storage_check, "0 6 * * *")
 
     async with session_factory() as db:
         from backend.models.settings import Settings
@@ -90,6 +91,10 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
         if settings_row and settings_row.scanner_config_path:
             _add_job("scanner_poll", _run_scanner_poll, "*/15 * * * *")
             logger.info("Scanner poll job scheduled (every 15 minutes)")
+
+        if settings_row and settings_row.backup_schedule:
+            _add_job("scheduled_backup", _run_scheduled_backup, settings_row.backup_schedule)
+            logger.info("Scheduled backup job registered (%s)", settings_row.backup_schedule)
 
     logger.info("Scheduler initialised with %d source(s)", len(sources))
 
@@ -205,7 +210,7 @@ async def _run_bookmark_sync(source_id: int) -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled bookmark sync starting for source %d", source_id)
+    logger.info("Bookmark sync starting for source %d", source_id, extra={"event_type": "sync"})
 
     async with _session_factory() as db:
         try:
@@ -216,7 +221,7 @@ async def _run_bookmark_sync(source_id: int) -> None:
 
         except Exception:
             await db.rollback()
-            logger.exception("Scheduled bookmark sync failed for source %d", source_id)
+            logger.exception("Bookmark sync failed for source %d", source_id, extra={"event_type": "sync"})
 
 
 # Scheduled task: checks all fics for updates
@@ -224,7 +229,7 @@ async def _run_update_check(source_id: int) -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled update check starting for source %d", source_id)
+    logger.info("Update check starting for source %d", source_id, extra={"event_type": "update_check"})
 
     async with _session_factory() as db:
         try:
@@ -235,7 +240,7 @@ async def _run_update_check(source_id: int) -> None:
 
         except Exception:
             await db.rollback()
-            logger.exception("Scheduled update check failed for source %d", source_id)
+            logger.exception("Update check failed for source %d", source_id, extra={"event_type": "update_check"})
 
 
 # Scheduled task: purges old system log entries
@@ -243,7 +248,7 @@ async def _run_log_purge() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled log purge starting")
+    logger.info("Log purge starting", extra={"event_type": "maintenance"})
 
     async with _session_factory() as db:
         try:
@@ -252,15 +257,11 @@ async def _run_log_purge() -> None:
             purged = await purge_old_logs(db)
             await db.commit()
 
-            if purged:
-                from backend.services.system_log_service import create_log
-                await create_log(db, "info", "maintenance", f"Log purge: removed {purged} old entries")
-                await db.commit()
-                logger.info("Daily purge: removed %d old system log entries", purged)
+            logger.info("Log purge complete: removed %d old entries", purged, extra={"event_type": "maintenance"})
 
         except Exception:
             await db.rollback()
-            logger.exception("Log purge job failed")
+            logger.exception("Log purge failed", extra={"event_type": "maintenance"})
 
 
 # Scheduled task: purges old completed download jobs
@@ -268,7 +269,7 @@ async def _run_download_cleanup() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled download cleanup starting")
+    logger.info("Download cleanup starting", extra={"event_type": "maintenance"})
 
     async with _session_factory() as db:
         try:
@@ -277,15 +278,11 @@ async def _run_download_cleanup() -> None:
             purged = await purge_old_jobs(db)
             await db.commit()
 
-            if purged:
-                from backend.services.system_log_service import create_log
-                await create_log(db, "info", "maintenance", f"Download cleanup: removed {purged} old jobs")
-                await db.commit()
-                logger.info("Daily purge: removed %d old download jobs", purged)
+            logger.info("Download cleanup complete: removed %d old jobs", purged, extra={"event_type": "maintenance"})
 
         except Exception:
             await db.rollback()
-            logger.exception("Download cleanup job failed")
+            logger.exception("Download cleanup failed", extra={"event_type": "maintenance"})
 
 
 # Scheduled task: removes expired, over-budget, and old preview audio files
@@ -293,7 +290,7 @@ async def _run_audio_cache_cleanup() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled audio cache cleanup starting")
+    logger.info("Audio cache cleanup starting", extra={"event_type": "maintenance"})
 
     async with _session_factory() as db:
         try:
@@ -304,18 +301,14 @@ async def _run_audio_cache_cleanup() -> None:
             previews = await purge_old_previews(db)
             await db.commit()
 
-            if expired or evicted or previews:
-                from backend.services.system_log_service import create_log
-                await create_log(
-                    db, "info", "maintenance",
-                    f"Audio cache cleanup: {expired} expired, {evicted} evicted, {previews} previews removed",
-                )
-                await db.commit()
-                logger.info("Audio cache cleanup: expired %d, evicted %d, previews %d", expired, evicted, previews)
+            logger.info(
+                "Audio cache cleanup complete: %d expired, %d evicted, %d previews removed",
+                expired, evicted, previews, extra={"event_type": "maintenance"},
+            )
 
         except Exception:
             await db.rollback()
-            logger.exception("Audio cache cleanup failed")
+            logger.exception("Audio cache cleanup failed", extra={"event_type": "maintenance"})
 
 
 # Scheduled task: processes queued GPU synthesis jobs when the worker is online
@@ -323,7 +316,7 @@ async def _run_gpu_queue_processor() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled GPU queue processing starting")
+    logger.info("GPU queue processing starting", extra={"event_type": "gpu"})
 
     async with _session_factory() as db:
         try:
@@ -332,16 +325,11 @@ async def _run_gpu_queue_processor() -> None:
             processed = await process_gpu_queue(db)
             await db.commit()
 
-            if processed:
-                from backend.services.system_log_service import create_log
-                
-                await create_log(db, "info", "gpu", f"GPU queue: processed {processed} jobs")
-                await db.commit()
-                logger.info("GPU queue processor: processed %d jobs", processed)
+            logger.info("GPU queue processing complete: %d jobs processed", processed, extra={"event_type": "gpu"})
 
         except Exception:
             await db.rollback()
-            logger.exception("GPU queue processing failed")
+            logger.exception("GPU queue processing failed", extra={"event_type": "gpu"})
 
 
 # Scheduled task: removes stale voice profile preview audio files
@@ -349,7 +337,7 @@ async def _run_audio_preview_cleanup() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled audio preview cleanup starting")
+    logger.info("Audio preview cleanup starting", extra={"event_type": "maintenance"})
 
     async with _session_factory() as db:
         try:
@@ -358,27 +346,23 @@ async def _run_audio_preview_cleanup() -> None:
             purged = await purge_old_previews(db)
             await db.commit()
 
-            if purged:
-                from backend.services.system_log_service import create_log
-                await create_log(db, "info", "maintenance", f"Preview cleanup: removed {purged} old preview files")
-                await db.commit()
-                logger.info("Preview cleanup: removed %d old preview files", purged)
+            logger.info("Audio preview cleanup complete: removed %d old preview files", purged, extra={"event_type": "maintenance"})
 
         except Exception:
             await db.rollback()
-            logger.exception("Audio preview cleanup failed")
+            logger.exception("Audio preview cleanup failed", extra={"event_type": "maintenance"})
 
 
 async def _run_scanner_poll() -> None:
     if _session_factory is None:
         return
 
-    logger.info("Scheduled scanner poll starting")
+    logger.info("Scanner poll starting", extra={"event_type": "scanner"})
 
     from backend.services.scanner_discovery_service import is_poll_running
 
     if is_poll_running():
-        logger.info("Scheduled scanner poll skipped: manual poll in progress")
+        logger.info("Scanner poll skipped: manual poll in progress", extra={"event_type": "scanner"})
         return
 
     async with _session_factory() as db:
@@ -388,20 +372,75 @@ async def _run_scanner_poll() -> None:
             new_count, enriched = await run_poll_cycle(db)
             await db.commit()
 
-            try:
-                from backend.services.system_log_service import create_log
-                await create_log(
-                    db, "info", "scanner",
-                    f"Scanner poll: {new_count} new, {enriched} enriched",
-                )
-                await db.commit()
-
-            except Exception:
-                await db.rollback()
-                logger.warning("Failed to write scanner poll system log entry")
-
-            logger.info("Scheduled scanner poll complete: %d new, %d enriched", new_count, enriched)
+            logger.info("Scanner poll complete: %d new, %d enriched", new_count, enriched, extra={"event_type": "scanner"})
 
         except Exception:
             await db.rollback()
-            logger.exception("Scheduled scanner poll failed")
+            logger.exception("Scanner poll failed", extra={"event_type": "scanner"})
+
+
+async def _run_storage_check() -> None:
+    if _session_factory is None:
+        return
+
+    logger.info("Storage check starting", extra={"event_type": "maintenance"})
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.storage_service import get_storage_warnings
+            from backend.services.notification_service import create_notification
+            from backend.models.notification import Notification
+            from datetime import UTC, datetime, timedelta
+
+            warnings = await get_storage_warnings(db)
+
+            if not warnings:
+                logger.info("Storage check complete: no warnings", extra={"event_type": "maintenance"})
+                return
+
+            cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=24)
+            recent = await db.execute(
+                select(Notification)
+                .where(Notification.type == "storage_low")
+                .where(Notification.created_at > cutoff)
+            )
+
+            if recent.scalar_one_or_none():
+                logger.info("Storage check complete: warning exists within 24h, skipping", extra={"event_type": "maintenance"})
+                return
+
+            for warning in warnings:
+                await create_notification(
+                    db,
+                    type="storage_low",
+                    title="Low Storage Warning",
+                    message=warning["message"],
+                    severity="warning",
+                )
+
+            await db.commit()
+            logger.info("Storage check complete: %d warning(s) sent", len(warnings), extra={"event_type": "maintenance"})
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Storage check failed", extra={"event_type": "maintenance"})
+
+
+async def _run_scheduled_backup() -> None:
+    if _session_factory is None:
+        return
+
+    logger.info("Scheduled backup starting", extra={"event_type": "backup"})
+
+    async with _session_factory() as db:
+        try:
+            from backend.services.backup_service import create_backup
+
+            result = await create_backup(db)
+            await db.commit()
+
+            logger.info("Scheduled backup complete: %s", result["name"], extra={"event_type": "backup"})
+
+        except Exception:
+            await db.rollback()
+            logger.exception("Scheduled backup failed", extra={"event_type": "backup"})

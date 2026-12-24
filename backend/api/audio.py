@@ -60,13 +60,21 @@ async def preview_voice(
     from backend.services.audio_service import _get_storage_path
     from backend.tts.edge_tts_engine import generate_preview
 
+    safe_name = os.path.basename(voice_short_name)
+
+    if not safe_name or safe_name != voice_short_name:
+        raise HTTPException(status_code=400, detail="Invalid voice name")
+
     storage_path = await _get_storage_path(db)
     preview_dir = os.path.join(storage_path, "audio", "_previews")
-    preview_path = os.path.join(preview_dir, f"{voice_short_name}.mp3")
+    preview_path = os.path.join(preview_dir, f"{safe_name}.mp3")
+
+    if not os.path.realpath(preview_path).startswith(os.path.realpath(preview_dir)):
+        raise HTTPException(status_code=400, detail="Invalid voice name")
 
     if not os.path.exists(preview_path):
         os.makedirs(preview_dir, exist_ok=True)
-        await generate_preview(voice_short_name, preview_path)
+        await generate_preview(safe_name, preview_path)
 
     return FileResponse(preview_path, media_type="audio/mpeg")
 

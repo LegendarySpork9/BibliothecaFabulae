@@ -154,9 +154,7 @@ async def run_audio_generation(
             fic_title_start = fic_for_log.title if fic_for_log else f"Fic #{fic_id}"
             ch_num = chapter.chapter_number if chapter else "?"
 
-            from backend.services.system_log_service import create_log
-            await create_log(db, "info", "audio", f'Audio started: "{fic_title_start}" ch.{ch_num} ({audio_type})')
-            await db.commit()
+            logger.info('Audio started: "%s" ch.%s (%s)', fic_title_start, ch_num, audio_type, extra={"event_type": "audio"})
 
             if chapter is None or not chapter.html_path:
                 job.status = "failed"
@@ -307,12 +305,12 @@ async def run_audio_generation(
                 job.status = "failed"
                 job.status_message = str(e)[:500]
                 job.completed_at = utcnow()
-                await create_log(db, "error", "audio", f"Audio generation failed: type={audio_type}, chapter={chapter_id}: {str(e)[:200]}")
-                await db.commit()
                 logger.exception(
-                    "Audio generation failed for job %d (chapter %d)",
-                    job_id, chapter_id,
+                    "Audio generation failed: type=%s, chapter=%d: %s",
+                    audio_type, chapter_id, str(e)[:200],
+                    extra={"event_type": "audio"},
                 )
+                await db.commit()
                 return
 
             if paragraph_count == 0:
@@ -379,19 +377,14 @@ async def run_audio_generation(
                 await db.commit()
 
             fic_title_log = fic.title if fic else f"Fic #{fic_id}"
-            await create_log(
-                db, "success", "audio",
-                f'Audio complete: "{fic_title_log}" ch.{chapter.chapter_number} ({audio_type}), {paragraph_count} paragraphs in {elapsed:.0f}s',
-            )
-            await db.commit()
-
             logger.info(
-                "Audio generation complete: job=%d chapter=%d paragraphs=%d size=%d elapsed=%.1fs",
-                job_id, chapter_id, paragraph_count, total_bytes, elapsed,
+                'Audio complete: "%s" ch.%s (%s), %d paragraphs in %.0fs',
+                fic_title_log, chapter.chapter_number, audio_type, paragraph_count, elapsed,
+                extra={"event_type": "audio"},
             )
 
     except Exception:
-        logger.exception("Unexpected error in audio generation job %d", job_id)
+        logger.exception("Unexpected error in audio generation job %d", job_id, extra={"event_type": "audio"})
 
         try:
             async with async_session() as db:
@@ -530,7 +523,7 @@ async def delete_chapter_audio(
 
 # Deletes all cached audio for a fic, optionally filtered by type
 async def delete_fic_audio(db: AsyncSession, fic_id: int, audio_type: str | None = None) -> int:
-    logger.info("Deleting audio cache for fic %d%s", fic_id, f" (type: {audio_type})" if audio_type else "")
+    logger.info("Deleting audio cache for fic %d%s", fic_id, f" (type: {audio_type})" if audio_type else "", extra={"event_type": "audio"})
     query = select(AudioCache).where(AudioCache.fic_id == fic_id)
 
     if audio_type:
@@ -562,9 +555,8 @@ async def delete_fic_audio(db: AsyncSession, fic_id: int, audio_type: str | None
 
         await db.flush()
 
-        from backend.services.system_log_service import create_log
         type_label = f" ({audio_type})" if audio_type else ""
-        await create_log(db, "info", "audio", f"Audio cache deleted: fic={fic_id}{type_label}, {deleted} entries removed")
+        logger.info("Audio cache deleted: fic=%d%s, %d entries removed", fic_id, type_label, deleted, extra={"event_type": "audio"})
 
     return deleted
 

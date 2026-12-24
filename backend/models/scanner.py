@@ -33,6 +33,7 @@ class ScannerDiscovery(Base):
     word_count: Mapped[int | None] = mapped_column(Integer)
     chapter_count: Mapped[str | None] = mapped_column(String(20))
     is_complete: Mapped[bool | None] = mapped_column(Boolean)
+    completion_status: Mapped[str | None] = mapped_column(String(20))
     rating: Mapped[str | None] = mapped_column(String(50))
     is_restricted: Mapped[bool] = mapped_column(Boolean, default=False)
     date_posted: Mapped[datetime | None] = mapped_column(DateTime)

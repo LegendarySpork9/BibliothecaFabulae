@@ -7,28 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models.system_log import SystemLog
 
 
-# Creates a new system log entry
-async def create_log(
-    db: AsyncSession,
-    log_level: str,
-    event_type: str,
-    message: str,
-    source_site: str | None = None,
-    details: str | None = None,
-) -> SystemLog:
-    log = SystemLog(
-        log_level=log_level,
-        event_type=event_type,
-        message=message,
-        source_site=source_site,
-        details=details,
-    )
-    db.add(log)
-    await db.flush()
-
-    return log
-
-
 # Returns paginated system logs with optional filtering
 async def get_logs(
     db: AsyncSession,

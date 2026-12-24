@@ -150,15 +150,6 @@ async def _ensure_scanner_ao3_session() -> bool:
         return False
 
 
-# Writes a system log entry without raising on failure
-async def _safe_log(db: AsyncSession, level: str, event_type: str, message: str, **kwargs) -> None:
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, level, event_type, message, **kwargs)
-
-    except Exception:
-        logger.warning("Failed to write system log: %s", message)
-
 SITE_URL_TEMPLATES = {
     "ao3": "https://archiveofourown.org/works/{work_id}",
     "fimfiction": "https://www.fimfiction.net/story/{work_id}",
@@ -413,6 +404,7 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                     discovery.word_count = metadata.get("word_count")
                     discovery.chapter_count = metadata.get("chapters")
                     discovery.is_complete = metadata.get("is_complete")
+                    discovery.completion_status = "complete" if metadata.get("is_complete") else "unknown"
                     discovery.rating = metadata.get("rating")
                     discovery.is_restricted = metadata.get("is_restricted", False)
 
@@ -1003,6 +995,7 @@ async def get_discoveries(
             "word_count": d.word_count,
             "chapter_count": d.chapter_count,
             "is_complete": d.is_complete,
+            "completion_status": d.completion_status,
             "rating": d.rating,
             "is_restricted": d.is_restricted,
             "date_posted": d.date_posted.isoformat() if d.date_posted else None,
@@ -1030,7 +1023,7 @@ async def archive_discovery(db: AsyncSession, discovery_id: int) -> dict:
     if discovery.is_archived:
         raise ValueError("Discovery already archived")
 
-    logger.info("Archiving discovery %d (%s/%s) from %s", discovery_id, discovery.source_site, discovery.source_id, discovery.source_url)
+    logger.info("Archiving discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     from backend.services.import_service import import_fic_from_url
 
@@ -1039,9 +1032,10 @@ async def archive_discovery(db: AsyncSession, discovery_id: int) -> dict:
     discovery.archived_fic_id = fic_result["fic_id"]
     await db.flush()
 
-    logger.info("Discovery %d archived as fic %d: %s", discovery_id, fic_result["fic_id"], fic_result["title"])
-
-    await _safe_log(db, "info", "scanner", f"Discovery archived: \"{fic_result['title']}\"", source_site=discovery.source_site)
+    logger.info(
+        'Discovery archived: "%s"', fic_result["title"],
+        extra={"event_type": "scanner", "source_site": discovery.source_site},
+    )
 
     return {
         "discovery_id": discovery.id,
@@ -1060,19 +1054,19 @@ async def dismiss_discovery(db: AsyncSession, discovery_id: int) -> dict:
     if discovery is None:
         raise ValueError("Discovery not found")
 
-    logger.info("Dismissing discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id)
+    logger.info("Dismissing discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     discovery.is_dismissed = True
     await db.flush()
 
-    logger.info("Dismissed discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id)
+    logger.info("Discovery dismissed: %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     return {"success": True}
 
 
 # Dismisses multiple discoveries at once
 async def bulk_dismiss(db: AsyncSession, discovery_ids: list[int]) -> dict:
-    logger.info("Bulk dismissing %d discoveries", len(discovery_ids))
+    logger.info("Bulk dismissing %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
     await db.execute(
         update(ScannerDiscovery)
         .where(ScannerDiscovery.id.in_(discovery_ids))
@@ -1080,16 +1074,14 @@ async def bulk_dismiss(db: AsyncSession, discovery_ids: list[int]) -> dict:
     )
     await db.flush()
 
-    logger.info("Bulk dismiss complete: %d discoveries dismissed", len(discovery_ids))
-
-    await _safe_log(db, "info", "scanner", f"Bulk dismissed {len(discovery_ids)} discoveries")
+    logger.info("Bulk dismissed %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
 
     return {"dismissed": len(discovery_ids)}
 
 
 # Archives multiple discoveries by importing each into the library
 async def bulk_archive(db: AsyncSession, discovery_ids: list[int]) -> dict:
-    logger.info("Bulk archiving %d discoveries", len(discovery_ids))
+    logger.info("Bulk archiving %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
     archived = 0
     errors = []
 
@@ -1102,9 +1094,7 @@ async def bulk_archive(db: AsyncSession, discovery_ids: list[int]) -> dict:
             logger.error("Bulk archive failed for discovery %d: %s", did, e)
             errors.append({"discovery_id": did, "error": str(e)})
 
-    logger.info("Bulk archive complete: %d archived, %d errors", archived, len(errors))
-
-    await _safe_log(db, "info", "scanner", f"Bulk archive: {archived} archived, {len(errors)} errors")
+    logger.info("Bulk archive: %d archived, %d errors", archived, len(errors), extra={"event_type": "scanner"})
 
     return {"archived": archived, "errors": errors}
 
