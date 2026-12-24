@@ -20,7 +20,7 @@ async def bulk_set_favourite(
     fic_ids: list[int],
     value: bool,
 ) -> int:
-    logger.info("Bulk %s %d fics", "favouriting" if value else "unfavouriting", len(fic_ids))
+    logger.info("Bulk %s %d fics", "favouriting" if value else "unfavouriting", len(fic_ids), extra={"event_type": "bulk"})
     count = 0
 
     for fic_id in fic_ids:
@@ -34,12 +34,7 @@ async def bulk_set_favourite(
     await db.flush()
 
     if count:
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "info", "bulk", f"Bulk {'favourited' if value else 'unfavourited'} {count} fics")
-
-        except Exception:
-            pass
+        logger.info("Bulk %s %d fics", "favourited" if value else "unfavourited", count, extra={"event_type": "bulk"})
 
     return count
 
@@ -166,7 +161,7 @@ async def bulk_remove_from_collection(
 async def bulk_delete_fics(db: AsyncSession, fic_ids: list[int]) -> int:
     from backend.services.fic_service import delete_fic
 
-    logger.info("Bulk deleting %d fics", len(fic_ids))
+    logger.info("Bulk deleting %d fics", len(fic_ids), extra={"event_type": "bulk"})
     count = 0
 
     for fic_id in fic_ids:
@@ -178,12 +173,7 @@ async def bulk_delete_fics(db: AsyncSession, fic_ids: list[int]) -> int:
             pass
 
     if count:
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "info", "bulk", f"Bulk deleted {count} fics")
-            
-        except Exception:
-            pass
+        logger.info("Bulk deleted %d fics", count, extra={"event_type": "bulk"})
 
     return count
 

@@ -96,18 +96,11 @@ async def get_totp_temp_token(db: AsyncSession) -> str | None:
 async def authenticate_user(
     db: AsyncSession, username: str, password: str
 ) -> tuple[bool, str | None]:
-    logger.info("Login attempt for username: %s", username)
+    logger.info("Login attempt: %s", username, extra={"event_type": "auth"})
     lockout_key = f"login:{username}"
 
     if login_attempts.is_locked_out(lockout_key):
-        logger.warning("Account locked out due to repeated failures: %s", username)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "warning", "auth", f"Account locked out: {username}")
-
-        except Exception:
-            pass
+        logger.warning("Account locked out: %s", username, extra={"event_type": "auth"})
 
         return False, None
 
@@ -116,14 +109,7 @@ async def authenticate_user(
 
     if user is None or not verify_password(password, user.password_hash):
         login_attempts.record_failure(lockout_key)
-        logger.warning("Failed login attempt for username: %s", username)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "warning", "auth", f"Failed login attempt: {username}")
-
-        except Exception:
-            pass
+        logger.warning("Failed login attempt: %s", username, extra={"event_type": "auth"})
 
         return False, None
 
@@ -140,7 +126,7 @@ async def verify_totp_and_issue_tokens(
     totp_code: str,
     remember_device: bool = False,
     device_name: str | None = None,
-) -> tuple[bool, str | None, str | None]:
+) -> tuple[bool, str | None, str | None, bool]:
     try:
         payload = decode_token(temp_token)
 
@@ -176,12 +162,7 @@ async def verify_totp_and_issue_tokens(
 
     login_attempts.clear(totp_key)
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "auth", f"Login successful: {user.username}")
-        
-    except Exception:
-        pass
+    logger.info("Login successful: %s", user.username, extra={"event_type": "auth"})
 
     access_token = create_access_token(user.id)
 

@@ -228,14 +228,7 @@ async def add_tracked_tag(
     if not _write_config_file(config_path, data):
         raise ValueError("Failed to write scanner config file")
 
-    logger.info("Added tracked tag: %s/%s (track_from: %s)", site, tag, track_from)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "scanner", f"Tracked tag added: {site}/{display_name or tag}", source_site=site)
-
-    except Exception:
-        pass
+    logger.info("Tracked tag added: %s/%s", site, display_name or tag, extra={"event_type": "scanner", "source_site": site})
 
     return {
         "index": len(data["relationships"]) - 1,
@@ -313,14 +306,10 @@ async def remove_tracked_tag(db: AsyncSession, index: int) -> bool:
     if not _write_config_file(config_path, data):
         raise ValueError("Failed to write scanner config file")
 
-    logger.info("Removed tracked tag at index %d: %s/%s", index, removed.get("site"), removed.get("tag"))
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "scanner", f"Tracked tag removed: {removed.get('site')}/{removed.get('display_name') or removed.get('tag')}", source_site=removed.get("site"))
-        
-    except Exception:
-        pass
+    logger.info(
+        "Tracked tag removed: %s/%s", removed.get("site"), removed.get("display_name") or removed.get("tag"),
+        extra={"event_type": "scanner", "source_site": removed.get("site")},
+    )
 
     return True
 

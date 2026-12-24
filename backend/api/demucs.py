@@ -60,13 +60,27 @@ async def search_clips(
 async def preview_clip(
     path: str,
     _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    if not os.path.isfile(path):
+    from backend.models.settings import Settings
+    from sqlalchemy import select
+
+    result = await db.execute(select(Settings).where(Settings.id == 1))
+    settings = result.scalar_one_or_none()
+    storage_path = settings.storage_path if settings else "storage"
+
+    real_path = os.path.realpath(path)
+    allowed_roots = [os.path.realpath(storage_path)]
+
+    if not any(real_path.startswith(root + os.sep) or real_path == root for root in allowed_roots):
+        raise HTTPException(status_code=403, detail="Access denied: path outside storage directory")
+
+    if not os.path.isfile(real_path):
         raise HTTPException(status_code=404, detail="File not found")
 
-    ext = os.path.splitext(path)[1].lower()
+    ext = os.path.splitext(real_path)[1].lower()
     media_types = {".wav": "audio/wav", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".flac": "audio/flac"}
-    return FileResponse(path, media_type=media_types.get(ext, "audio/octet-stream"))
+    return FileResponse(real_path, media_type=media_types.get(ext, "audio/octet-stream"))
 
 
 # Runs Demucs vocal isolation on an audio file
@@ -84,6 +98,12 @@ async def isolate_vocals(
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings = result.scalar_one_or_none()
     storage_path = settings.storage_path if settings else "storage"
+
+    real_input = os.path.realpath(body.file_path)
+    real_storage = os.path.realpath(storage_path)
+
+    if not (real_input.startswith(real_storage + os.sep) or real_input == real_storage):
+        raise HTTPException(status_code=403, detail="Access denied: path outside storage directory")
 
     output_dir = os.path.join(storage_path, "demucs_output")
 

@@ -231,14 +231,13 @@ async def delete_voice_profile(db: AsyncSession, profile_id: int) -> bool:
         return False
 
     profile_name = profile.name
-    logger.info("Deleting voice profile: \"%s\" (id=%d)", profile_name, profile_id)
+    logger.info("Deleting voice profile: \"%s\"", profile_name, extra={"event_type": "voice_profile"})
     profile_dir = os.path.dirname(profile.reference_clip_path)
 
     if os.path.isdir(profile_dir):
         shutil.rmtree(profile_dir, ignore_errors=True)
 
-    from backend.services.system_log_service import create_log
-    await create_log(db, "info", "voice_profile", f'Voice profile deleted: "{profile_name}"')
+    logger.info('Voice profile deleted: "%s"', profile_name, extra={"event_type": "voice_profile"})
 
     await db.execute(
         delete(CharacterVoiceAssignment).where(
@@ -258,6 +257,8 @@ async def upload_reference_clip(
     file_bytes: bytes,
     filename: str,
 ) -> dict:
+    logger.info('Creating voice profile: "%s"', name, extra={"event_type": "voice_profile"})
+
     validation = validate_reference_clip(file_bytes)
 
     if not validation["valid"]:
@@ -295,8 +296,7 @@ async def upload_reference_clip(
     db.add(clip_entry)
     await db.flush()
 
-    from backend.services.system_log_service import create_log
-    await create_log(db, "info", "voice_profile", f'Voice profile created: "{name}" ({validation["duration_seconds"]}s)')
+    logger.info('Voice profile created: "%s" (%ss)', name, validation["duration_seconds"], extra={"event_type": "voice_profile"})
 
     clips = await _get_profile_clips(db, profile.id)
     return _profile_to_dict(profile, clips)

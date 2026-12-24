@@ -135,10 +135,14 @@ async def totp_only(
             detail="Cloudflare trust mode is not enabled",
         )
 
-    if not request.headers.get("CF-Connecting-IP"):
+    from backend.core.cloudflare import is_cloudflare_ip
+
+    client_ip = request.client.host if request.client else None
+
+    if not client_ip or not is_cloudflare_ip(client_ip):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Request does not appear to originate from Cloudflare",
+            detail="Request does not originate from a Cloudflare IP",
         )
 
     temp_token = await get_totp_temp_token(db)

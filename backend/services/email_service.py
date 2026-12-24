@@ -54,7 +54,7 @@ async def _send_via_graph(
     body: str,
     html_body: str | None,
 ) -> bool:
-    logger.info("Sending email via Graph API: %s", subject)
+    logger.info("Sending email via Graph API: %s", subject, extra={"event_type": "email"})
 
     try:
         client_secret = decrypt(
@@ -71,13 +71,13 @@ async def _send_via_graph(
         )
 
         if token is None:
-            logger.error("Graph API token acquisition failed")
+            logger.error("Graph API email failed: token acquisition failed", extra={"event_type": "email"})
             return False
 
         sender = settings_row.graph_sender_address or settings_row.smtp_from_address
 
         if not sender:
-            logger.error("Graph API send failed: no sender address configured")
+            logger.error("Graph API email failed: no sender address configured", extra={"event_type": "email"})
             return False
 
         content = html_body or body
@@ -114,38 +114,14 @@ async def _send_via_graph(
             )
 
         if resp.status_code == 202:
-            logger.info("Email sent via Graph API: %s", subject)
-
-            try:
-                from backend.services.system_log_service import create_log
-                await create_log(db, "info", "email", f"Email sent via Graph API: {subject}")
-
-            except Exception:
-                pass
-
+            logger.info("Email sent via Graph API: %s", subject, extra={"event_type": "email"})
             return True
 
-        logger.error("Graph API send failed with HTTP %d: %s", resp.status_code, resp.text[:500])
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "error", "email", f"Graph API email failed (HTTP {resp.status_code}): {subject}")
-
-        except Exception:
-            pass
-
+        logger.error("Graph API email failed (HTTP %d): %s", resp.status_code, subject, extra={"event_type": "email"})
         return False
 
     except Exception:
-        logger.exception("Failed to send email via Graph API: %s", subject)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "error", "email", f"Graph API email failed: {subject}")
-
-        except Exception:
-            pass
-
+        logger.error("Graph API email failed: %s", subject, extra={"event_type": "email"})
         return False
 
 
@@ -181,7 +157,7 @@ async def _send_via_smtp(
     body: str,
     html_body: str | None,
 ) -> bool:
-    logger.info("Sending email via SMTP: %s", subject)
+    logger.info("Sending email via SMTP: %s", subject, extra={"event_type": "email"})
 
     try:
         smtp_password = None
@@ -219,27 +195,11 @@ async def _send_via_smtp(
         )
         server.quit()
 
-        logger.info("Email sent via SMTP: %s", subject)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "info", "email", f"Email sent via SMTP: {subject}")
-
-        except Exception:
-            pass
-
+        logger.info("Email sent via SMTP: %s", subject, extra={"event_type": "email"})
         return True
 
     except Exception:
-        logger.exception("Failed to send email via SMTP: %s", subject)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "error", "email", f"SMTP email failed: {subject}")
-
-        except Exception:
-            pass
-
+        logger.error("SMTP email failed: %s", subject, extra={"event_type": "email"})
         return False
 
 

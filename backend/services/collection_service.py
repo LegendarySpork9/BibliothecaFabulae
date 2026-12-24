@@ -17,8 +17,8 @@ SERIES_SCRAPE_TTL = 3600
 VALID_FILTER_KEYS = {
     "text_search", "source_site", "author_ids", "fandom_ids",
     "relationship_ids", "character_ids", "tag_ids", "rating",
-    "warnings", "categories", "is_complete", "is_source_available",
-    "reading_status", "import_method", "bookmark_rec",
+    "warnings", "categories", "is_complete", "completion_status",
+    "is_source_available", "reading_status", "import_method", "bookmark_rec",
 }
 
 BOOL_FIELDS = {"is_complete", "is_source_available", "bookmark_rec"}
@@ -169,7 +169,7 @@ async def create_collection(
     collection_type: str = "user",
     filter_rule: str | None = None,
 ) -> dict:
-    logger.info("Creating %s collection: \"%s\"", collection_type, name)
+    logger.info("Creating %s collection: \"%s\"", collection_type, name, extra={"event_type": "collection"})
     col = Collection(
         name=name,
         description=description,
@@ -186,12 +186,7 @@ async def create_collection(
         filter_kwargs = _parse_filter_rule(filter_rule)
         fic_count = await count_matching_fics(db, **filter_kwargs)
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "collection", f"Collection created: \"{name}\" ({collection_type})")
-
-    except Exception:
-        pass
+    logger.info('Collection created: "%s" (%s)', name, collection_type, extra={"event_type": "collection"})
 
     return {
         "id": col.id,
@@ -252,16 +247,11 @@ async def delete_collection(db: AsyncSession, collection_id: int) -> dict:
         raise ValueError("Collection not found")
 
     col_name = col.name
-    logger.info("Deleting collection: \"%s\" (id=%d)", col_name, collection_id)
+    logger.info('Deleting collection: "%s"', col_name, extra={"event_type": "collection"})
     await db.delete(col)
     await db.flush()
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "collection", f"Collection deleted: \"{col_name}\"")
-        
-    except Exception:
-        pass
+    logger.info('Collection deleted: "%s"', col_name, extra={"event_type": "collection"})
 
     return {"success": True}
 
@@ -552,6 +542,7 @@ async def get_collection_fics(
             "word_count": fic.word_count,
             "chapter_count": fic.chapter_count,
             "is_complete": fic.is_complete,
+            "completion_status": fic.completion_status,
             "is_favourite": fic.is_favourite,
             "is_source_available": fic.is_source_available,
             "import_method": fic.import_method,

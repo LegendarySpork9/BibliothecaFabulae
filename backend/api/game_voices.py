@@ -526,8 +526,12 @@ async def scan_directory(
     if _scan_in_progress:
         raise HTTPException(status_code=409, detail="Scan already in progress")
 
-    if not os.path.isdir(body.directory):
+    real_dir = os.path.realpath(body.directory)
+
+    if not os.path.isdir(real_dir):
         raise HTTPException(status_code=400, detail=f"Directory not found: {body.directory}")
+
+    logger.info("Game voice scan requested for: %s", real_dir, extra={"event_type": "voice_profile"})
 
     import asyncio
     import soundfile as sf

@@ -22,6 +22,21 @@ from backend.services import fts_service
 logger = logging.getLogger(__name__)
 
 
+def _map_completion_status(raw_status: str) -> str:
+    status_lower = raw_status.lower().strip()
+
+    if status_lower in ("complete", "completed"):
+        return "complete"
+
+    if status_lower in ("in-progress", "in progress", "updated", "posting"):
+        return "in_progress"
+
+    if status_lower == "hiatus":
+        return "hiatus"
+
+    return "unknown"
+
+
 # Retrieves the configured storage path from settings
 async def _get_storage_path(db: AsyncSession) -> str:
     result = await db.execute(select(Settings).where(Settings.id == 1))
@@ -116,7 +131,8 @@ async def store_downloaded_fic(
         categories=categories_val if isinstance(categories_val, str) else ", ".join(categories_val) if categories_val else None,
         word_count=num_words,
         chapter_count=num_chapters,
-        is_complete=metadata.get("status", "").lower() in ("complete", "completed"),
+        is_complete=_map_completion_status(metadata.get("status", "")) == "complete",
+        completion_status=_map_completion_status(metadata.get("status", "")),
         date_published=date_published,
         date_published_raw=metadata.get("datePublished"),
         date_updated=date_updated,
@@ -345,13 +361,14 @@ async def get_fic(db: AsyncSession, fic_id: int) -> dict:
         "word_count": fic.word_count,
         "chapter_count": fic.chapter_count,
         "is_complete": fic.is_complete,
+        "completion_status": fic.completion_status,
         "is_favourite": fic.is_favourite,
         "is_source_available": fic.is_source_available,
         "reading_status": fic.reading_status,
         "reading_chapter_index": fic.reading_chapter_index,
         "import_method": fic.import_method,
-        "html_path": fic.html_path,
-        "epub_path": fic.epub_path,
+        "has_html": bool(fic.html_path),
+        "has_epub": bool(fic.epub_path),
         "date_published": fic.date_published_raw or (fic.date_published.isoformat() if fic.date_published else None),
         "date_updated": fic.date_updated_raw or (fic.date_updated.isoformat() if fic.date_updated else None),
         "date_archived": fic.date_archived.isoformat() if fic.date_archived else None,
@@ -387,6 +404,7 @@ async def get_fic(db: AsyncSession, fic_id: int) -> dict:
 def _build_fic_conditions(
     source_site: str | None = None,
     is_complete: bool | None = None,
+    completion_status: str | None = None,
     is_favourite: bool | None = None,
     is_source_available: bool | None = None,
     import_method: str | None = None,
@@ -416,6 +434,9 @@ def _build_fic_conditions(
 
     if is_complete is not None:
         conditions.append(Fic.is_complete == is_complete)
+
+    if completion_status is not None:
+        conditions.append(Fic.completion_status == completion_status)
 
     if is_favourite is not None:
         conditions.append(Fic.is_favourite == is_favourite)
@@ -515,6 +536,7 @@ async def get_fics(
     db: AsyncSession,
     source_site: str | None = None,
     is_complete: bool | None = None,
+    completion_status: str | None = None,
     is_favourite: bool | None = None,
     is_source_available: bool | None = None,
     import_method: str | None = None,
@@ -537,6 +559,7 @@ async def get_fics(
     conditions = _build_fic_conditions(
         source_site=source_site,
         is_complete=is_complete,
+        completion_status=completion_status,
         is_favourite=is_favourite,
         is_source_available=is_source_available,
         import_method=import_method,
@@ -607,6 +630,7 @@ async def get_fics(
             "word_count": fic.word_count,
             "chapter_count": fic.chapter_count,
             "is_complete": fic.is_complete,
+            "completion_status": fic.completion_status,
             "is_favourite": fic.is_favourite,
             "is_source_available": fic.is_source_available,
             "import_method": fic.import_method,
@@ -819,6 +843,7 @@ async def get_filter_options(
     db: AsyncSession,
     source_site: str | None = None,
     is_complete: bool | None = None,
+    completion_status: str | None = None,
     is_favourite: bool | None = None,
     is_source_available: bool | None = None,
     import_method: str | None = None,
@@ -848,6 +873,9 @@ async def get_filter_options(
 
         if is_complete is not None and exclude != "is_complete":
             conditions.append(Fic.is_complete == is_complete)
+
+        if completion_status is not None and exclude != "completion_status":
+            conditions.append(Fic.completion_status == completion_status)
 
         if is_favourite is not None:
             conditions.append(Fic.is_favourite == is_favourite)
@@ -972,6 +1000,13 @@ async def get_filter_options(
         .order_by(Fic.source_site)
     )
 
+    completion_rows = await db.execute(
+        select(Fic.completion_status, func.count(Fic.id))
+        .where(Fic.id.in_(_filtered_fic_ids("completion_status")))
+        .group_by(Fic.completion_status)
+        .order_by(Fic.completion_status)
+    )
+
     return {
         "authors": [{"id": r[0], "name": r[1], "count": r[2]} for r in author_rows],
         "fandoms": [{"id": r[0], "name": r[1], "count": r[2]} for r in fandom_rows],
@@ -980,4 +1015,5 @@ async def get_filter_options(
         "tags": [{"id": r[0], "name": r[1], "tag_type": r[2], "count": r[3]} for r in tag_rows],
         "ratings": [{"value": r[0], "count": r[1]} for r in rating_rows],
         "sources": [{"value": r[0], "count": r[1]} for r in source_rows],
+        "completion_statuses": [{"value": r[0], "count": r[1]} for r in completion_rows],
     }

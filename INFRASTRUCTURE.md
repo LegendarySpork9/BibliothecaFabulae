@@ -105,7 +105,8 @@ BibliothecaFabulae/
 |   |   +-- config.py               # Pydantic settings with .env overrides
 |   |   +-- database.py             # Async SQLAlchemy engine and session
 |   |   +-- encryption.py           # AES-256-GCM encrypt/decrypt
-|   |   +-- logging_config.py       # Rotating file log handler
+|   |   +-- cloudflare.py            # Cloudflare IP range validation
+|   |   +-- logging_config.py       # Unified hybrid logging (console + file + SystemLogHandler)
 |   |   +-- scheduler.py            # APScheduler job management
 |   |   +-- security.py             # Rate limiting configuration
 |   |   +-- utils.py                # Shared utilities (utcnow)
@@ -166,7 +167,8 @@ BibliothecaFabulae/
 |   |   +-- source_service.py       # Source site configuration
 |   |   +-- storage_service.py      # Disk and storage usage monitoring
 |   |   +-- sync_service.py         # Bookmark sync orchestration
-|   |   +-- system_log_service.py   # System log creation and querying
+|   |   +-- backup_service.py       # Backup creation, listing, deletion, auto-pruning
+|   |   +-- system_log_service.py   # System log querying and purging
 |   |   +-- tag_service.py          # Tag management
 |   |   +-- update_service.py       # Fic update checking
 |   |   +-- voice_profile_service.py # Voice profile CRUD, clip management, character voice assignments
@@ -255,11 +257,11 @@ SQLite in WAL (Write-Ahead Logging) mode with FTS5 for full-text search, configu
 | Model | Table | Purpose |
 |---|---|---|
 | User | `users` | Single admin account (username, bcrypt password hash, encrypted TOTP secret) |
-| Settings | `settings` | Singleton configuration row (storage path, theme, SMTP, Graph API email, backup, Cloudflare trust, scanner config) |
+| Settings | `settings` | Singleton configuration row (storage path, theme, SMTP, Graph API email, backup location/schedule/retain count, Cloudflare trust, scanner config) |
 | Notification | `notifications` | Individual notification records with type, severity, and read status |
 | NotificationPreference | `notification_preferences` | Per-type delivery preferences (UI and email toggles) |
 | RefreshToken | `refresh_tokens` | Active session tracking with token rotation |
-| Fic | `fics` | Archived fic metadata, reading position, favourite status, source availability |
+| Fic | `fics` | Archived fic metadata, reading position, favourite status, source availability, completion status (unknown/in_progress/hiatus/complete) |
 | Chapter | `chapters` | Chapter content paths, word counts, notes |
 | ChapterVersion | `chapter_versions` | Compressed snapshots of previous chapter content |
 | Author | `authors` | Author names and profile URLs |
@@ -310,7 +312,8 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `tag_service` | Tag creation, assignment, and filtering |
 | `saved_filter_service` | Saved filter CRUD |
 | `bulk_service` | Bulk operations (favourite, tag, collection, delete) |
-| `system_log_service` | System log creation, querying, and purging |
+| `system_log_service` | System log querying and purging (creation now handled by SystemLogHandler) |
+| `backup_service` | Backup creation (SQLite + storage tar.gz), listing, deletion, auto-pruning |
 | `pdf_service` | Print-ready PDF generation via WeasyPrint (book, manuscript, document formats) |
 | `audio_service` | TTS audio generation orchestration, cache management, storage budget enforcement, preview cleanup |
 | `dialogue_service` | Dialogue processing via BookNLP/heuristics, character attribution, voice config hash computation |
@@ -331,7 +334,9 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `audio_cache_cleanup` | Daily 05:00 UTC | Purge expired audio cache, enforce storage budget, clean old previews |
 | `audio_preview_cleanup` | Hourly | Delete voice preview files older than 1 hour |
 | `gpu_queue_processor` | Every 5 minutes | Process queued GPU synthesis jobs when worker is online |
+| `storage_check` | Daily 06:00 UTC | Check disk usage and fire low-storage warning notifications |
 | `scanner_poll` | Every 15 minutes | Poll Scanner DB for new works, enrich metadata (enabled when scanner config path is set) |
+| `scheduled_backup` | Configurable cron | Create database + storage backup (enabled when backup_schedule is set) |
 
 ### API Endpoints
 
@@ -340,7 +345,7 @@ Junction tables: `fic_authors`, `fic_fandoms`, `fic_tags`, `fic_relationships`, 
 | `/api/health` | Health check and setup status | No |
 | `/api/auth/*` | Login, TOTP verification, token refresh, logout, sessions | Varies |
 | `/api/setup/*` | Setup wizard (account, TOTP, storage, SMTP, complete) | No (guarded by setup state) |
-| `/api/settings/*` | Application settings and SMTP configuration | Yes |
+| `/api/settings/*` | Application settings, SMTP configuration, backup management | Yes |
 | `/api/account/*` | Account management (password, TOTP) | Yes |
 | `/api/storage/*` | Storage usage and warnings | Yes |
 | `/api/notifications/*` | Notification CRUD and preferences | Yes |
@@ -446,12 +451,12 @@ Every refresh invalidates the old token and issues a new one. If a stolen token 
 
 ### Cloudflare Zero Trust Mode
 
-Optional setting that skips username/password login when the site is behind Cloudflare Zero Trust. Only TOTP verification is required. The `/api/auth/totp-only` endpoint validates the `CF-Connecting-IP` header before proceeding.
+Optional setting that skips username/password login when the site is behind Cloudflare Zero Trust. Only TOTP verification is required. The `/api/auth/totp-only` endpoint validates the request's source IP against Cloudflare's published IP ranges (fetched at startup and cached in `backend/core/cloudflare.py`).
 
 ### Encryption at Rest
 
 - AES-256-GCM via the `cryptography` library
-- TOTP secrets, SMTP passwords, and Graph API client secrets encrypted before database storage
+- TOTP secrets, SMTP passwords, Graph API client secrets, and source auth credentials encrypted before database storage
 - Key derived from `ENCRYPTION_KEY` via PBKDF2 (480,000 iterations) or used directly if 64-char hex
 - Supports key rotation via `ENCRYPTION_KEY_PREVIOUS`
 
@@ -469,11 +474,12 @@ Optional setting that skips username/password login when the site is behind Clou
 - Security headers on all responses: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`
 - HSTS in production (`max-age=63072000; includeSubDomains`)
 - HTTP-only, secure, SameSite cookies for refresh tokens (relaxed in development)
-- Path traversal protection on SPA static file serving
+- Path traversal protection on SPA static file serving and all file-serving API endpoints (voice preview, demucs preview, game voice scan)
+- File upload size limits (50 MB for voice profile clips)
 
 ### Setup Guard Middleware
 
-When `setup_complete` is false, all API endpoints except `/api/health` and `/api/setup/*` return 403. This prevents any authenticated endpoints from being called before initial setup.
+When `setup_complete` is false, all API endpoints except `/api/health` and `/api/setup/*` return 403. This prevents any authenticated endpoints from being called before initial setup. Database errors during the setup check return 503 rather than allowing the request through.
 
 ## Pages
 
@@ -569,6 +575,7 @@ When `setup_complete` is false, all API endpoints except `/api/health` and `/api
 | Character Audio | `{storage_path}/audio/{fic_id}/{chapter_id}_character/p{NNNN}.mp3` |
 | Voice Profiles | `{storage_path}/voice_profiles/{profile_id}/` |
 | Demucs Output | `{storage_path}/demucs_output/` |
+| Backups | `{backup_location}/backup_{YYYY-MM-DD_HHMMSS}/` (database.db + storage.tar.gz) |
 
 ### Datetime Handling
 
@@ -628,7 +635,8 @@ Managed via the Settings page after setup:
 | `smtp_host/port/username/password` | (optional) | SMTP email fallback |
 | `scanner_config_path` | (optional) | Path to Archive Scanner's config.json |
 | `backup_location` | (optional) | Backup destination path |
-| `backup_schedule` | (optional) | Backup frequency |
+| `backup_schedule` | (optional) | Backup frequency (cron expression) |
+| `backup_retain_count` | `5` | Number of backups to keep before auto-pruning |
 | `cloudflare_trust_enabled` | `false` | Skip username/password on login |
 | `remember_device_days` | `30` | Days a remembered device stays logged in |
 
@@ -642,13 +650,20 @@ Managed via the Settings page after setup:
 
 ## Logging
 
-- **Framework:** Python `logging` with `RotatingFileHandler`
-- **Output:** Rolling file
-- **File:** `{LOG_DIR}/app.log`
-- **Max File Size:** 10 MB (configurable)
-- **Backup Count:** 5 rolling files (configurable)
+Unified hybrid logging: a single `logger.info()` call writes to both stdout and the SystemLog database table automatically.
+
+| Channel | Handler | Level | Scope |
+|---|---|---|---|
+| Console | StreamHandler (stdout) | INFO+ | All loggers |
+| File | RotatingFileHandler | INFO+ | All loggers |
+| Database | SystemLogHandler | INFO+ | `backend.*` loggers only |
+
+- **File:** `{LOG_DIR}/app.log` (rotating, 10 MB max, 5 backups)
 - **Format:** `{ISO8601 Timestamp} | {LEVEL} | {Logger Name} | {Message}`
-- **Console Output:** Enabled in development mode only
+- **Structured metadata:** `extra={"event_type": "sync", "source_site": "ao3", "details": "..."}` maps to SystemLog columns
+- **Failure isolation:** SystemLogHandler uses its own short-lived DB session, decoupled from request transactions; DB write failures are swallowed and logged to stderr
+- **Sensitive data redaction:** `_RedactingFilter` scrubs passwords, tokens, keys, auth headers from all log output
+- **Start/end pairs:** Every logged operation has both a start and completion/failure message
 
 ## CI/CD
 
@@ -687,7 +702,7 @@ Multi-stage Dockerfile:
 **GPU Worker (`gpu_worker/docker-compose.yml`):**
 - Optional standalone service deployed on a GPU machine for fast XTTS v2 inference
 - Python 3.11 base with NVIDIA CUDA runtime, `COQUI_TOS_AGREED=1` and `TORCH_FORCE_WEIGHTS_ONLY_LOAD=0`
-- Exposes port 8001, authenticated via `API_KEY` header
+- Exposes port 8001, authenticated via `API_KEY` header (constant-time comparison)
 - Can also be run directly via VS Code for development (Python 3.11 venv)
 
 ### IIS (Windows)

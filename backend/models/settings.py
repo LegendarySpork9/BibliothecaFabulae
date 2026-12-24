@@ -23,6 +23,7 @@ class Settings(Base):
     smtp_to_address: Mapped[str | None] = mapped_column(String(255))
     backup_location: Mapped[str | None] = mapped_column(Text)
     backup_schedule: Mapped[str | None] = mapped_column(String(50))
+    backup_retain_count: Mapped[int] = mapped_column(Integer, default=5)
     cloudflare_trust_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     remember_device_days: Mapped[int] = mapped_column(Integer, default=30)
     scanner_config_path: Mapped[str | None] = mapped_column(Text)

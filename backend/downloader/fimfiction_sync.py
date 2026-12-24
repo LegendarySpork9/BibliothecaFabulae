@@ -18,7 +18,6 @@ from backend.services.download_job_service import create_job, update_job_status
 from backend.services.fic_service import store_downloaded_fic
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
-from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -121,7 +120,7 @@ async def _sync_via_fanficfare_list(
 ) -> SyncResult:
     result = SyncResult()
 
-    await create_log(db, "info", "sync", f"{display_name} sync started", source_site=site_key)
+    logger.info("%s sync started", display_name, extra={"event_type": "sync", "source_site": site_key})
 
     source_row = await db.execute(select(Source).where(Source.id == source_id))
     source = source_row.scalar_one_or_none()
@@ -257,11 +256,14 @@ async def _sync_via_fanficfare_list(
             message=f"Found {result.total_found}: {result.total_new} new, {result.total_skipped} already archived.",
             severity="success",
         )
-        await create_log(db, "info", "sync", f"{display_name} sync complete: {result.total_found} found, {result.total_new} new", source_site=site_key,
-                         details=json.dumps({"total_found": result.total_found, "new": result.total_new, "skipped": result.total_skipped, "failed": result.total_failed}))
+        logger.info(
+            "%s sync complete: %d found, %d new", display_name, result.total_found, result.total_new,
+            extra={"event_type": "sync", "source_site": site_key,
+                   "details": json.dumps({"total_found": result.total_found, "new": result.total_new, "skipped": result.total_skipped, "failed": result.total_failed})},
+        )
 
     except Exception as e:
-        logger.exception("%s sync failed", display_name)
+        logger.exception("%s sync failed", display_name, extra={"event_type": "sync", "source_site": site_key})
         result.success = False
         result.errors.append(str(e))
 
@@ -275,8 +277,10 @@ async def _sync_via_fanficfare_list(
             message=str(e),
             severity="error",
         )
-        await create_log(db, "error", "sync", f"{display_name} sync failed: {e}", source_site=site_key,
-                         details=json.dumps({"error": str(e)}))
+        logger.error(
+            "%s sync failed: %s", display_name, e,
+            extra={"event_type": "sync", "source_site": site_key, "details": json.dumps({"error": str(e)})},
+        )
 
     return result
 

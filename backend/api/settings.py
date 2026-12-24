@@ -356,3 +356,48 @@ async def read_storage_warnings(
     db: AsyncSession = Depends(get_db),
 ):
     return await get_storage_warnings(db)
+
+
+@router.post("/settings/backup/run")
+async def run_backup(
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.backup_service import create_backup
+
+    try:
+        return await create_backup(db)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )
+
+
+@router.get("/settings/backups")
+async def get_backups(
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.backup_service import list_backups
+
+    return await list_backups(db)
+
+
+@router.delete("/settings/backup/{name}")
+async def remove_backup(
+    name: str,
+    _user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from backend.services.backup_service import delete_backup
+
+    try:
+        return await delete_backup(db, name)
+
+    except ValueError as e:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(e),
+        )

@@ -46,5 +46,9 @@ class SetupGuardMiddleware(BaseHTTPMiddleware):
 
         except Exception:
             logger.exception("Setup guard check failed")
+            return JSONResponse(
+                status_code=503,
+                content={"detail": "Service temporarily unavailable"},
+            )
 
         return await call_next(request)
