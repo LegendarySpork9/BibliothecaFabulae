@@ -378,7 +378,10 @@ async def _check_site_credentials(site_key: str, auth_type: str, auth_data: str)
         )
 
     except Exception as e:
-        logger.error("Credential check failed for %s: %s: %s", site_key, type(e).__name__, e)
+        logger.error(
+            "Credential check failed",
+            extra={"event_type": "source", "source_site": site_key, "details": json.dumps({"error": f"{type(e).__name__}: {e}"})},
+        )
 
         return {"status": "unknown", "message": f"Validation error for {site_key}: {e}"}
 

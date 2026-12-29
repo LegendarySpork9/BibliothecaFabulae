@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -44,7 +45,7 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
         for state in stuck.scalars().all():
             state.sync_status = "idle"
             state.sync_message = "Reset after restart"
-            logger.info("Reset stuck sync state for %s", state.source_site)
+            logger.info("Reset stuck sync state", extra={"event_type": "maintenance", "source_site": state.source_site})
 
         from sqlalchemy import update
         from backend.models.download_job import DownloadJob
@@ -57,7 +58,7 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
         )
 
         if stuck_jobs.rowcount:
-            logger.info("Reset %d stuck download jobs after restart", stuck_jobs.rowcount)
+            logger.info("Reset stuck download jobs after restart", extra={"event_type": "maintenance", "details": json.dumps({"count": stuck_jobs.rowcount})})
 
         from backend.models.audio import AudioJob
 
@@ -68,12 +69,12 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
         )
 
         if stuck_audio.rowcount:
-            logger.info("Reset %d stuck audio jobs after restart", stuck_audio.rowcount)
+            logger.info("Reset stuck audio jobs after restart", extra={"event_type": "maintenance", "details": json.dumps({"count": stuck_audio.rowcount})})
 
         await db.commit()
 
         if purged:
-            logger.info("Startup purge: removed %d old download jobs", purged)
+            logger.info("Startup purge: removed old download jobs", extra={"event_type": "maintenance", "details": json.dumps({"count": purged})})
 
     _add_job("download_cleanup", _run_download_cleanup, "0 7 * * *")
     _add_job("log_purge", _run_log_purge, "0 4 * * *")
@@ -90,13 +91,13 @@ async def init_scheduler(session_factory: async_sessionmaker) -> None:
 
         if settings_row and settings_row.scanner_config_path:
             _add_job("scanner_poll", _run_scanner_poll, "*/15 * * * *")
-            logger.info("Scanner poll job scheduled (every 15 minutes)")
+            logger.info("Scanner poll job scheduled", extra={"event_type": "scanner", "details": json.dumps({"interval": "every 15 minutes"})})
 
         if settings_row and settings_row.backup_schedule:
             _add_job("scheduled_backup", _run_scheduled_backup, settings_row.backup_schedule)
-            logger.info("Scheduled backup job registered (%s)", settings_row.backup_schedule)
+            logger.info("Scheduled backup job registered", extra={"event_type": "backup", "details": json.dumps({"schedule": settings_row.backup_schedule})})
 
-    logger.info("Scheduler initialised with %d source(s)", len(sources))
+    logger.info("Scheduler initialised", extra={"event_type": "maintenance", "details": json.dumps({"source_count": len(sources)})})
 
 
 # Adds or updates bookmark sync and update check jobs for a source
@@ -122,7 +123,7 @@ def remove_source_jobs(source_id: int) -> None:
 
         if scheduler.get_job(job_id):
             scheduler.remove_job(job_id)
-            logger.info("Removed job %s", job_id)
+            logger.info("Removed scheduled job", extra={"event_type": "maintenance", "details": json.dumps({"job_id": job_id})})
 
 
 # Returns a list of all scheduled jobs with next run times
@@ -167,8 +168,8 @@ async def _enforce_minimum_rate_limits(db, sources: list[Source]) -> None:
             current["delay_ms"] = min_delay
             source.rate_limit_config = json.dumps(current)
             logger.info(
-                "Bumped %s rate limit from %dms to %dms (site minimum)",
-                source.site_key, current_delay, min_delay,
+                "Bumped rate limit to site minimum",
+                extra={"event_type": "sync", "source_site": source.site_key, "details": json.dumps({"from_ms": current_delay, "to_ms": min_delay})},
             )
             await db.flush()
 
@@ -188,12 +189,19 @@ def ensure_scanner_poll_job() -> None:
         return
     
     _add_job("scanner_poll", _run_scanner_poll, "*/15 * * * *")
-    logger.info("Scanner poll job registered dynamically")
+    logger.info("Scanner poll job registered dynamically", extra={"event_type": "scanner"})
+
+
+_SCHEDULE_MAP = {
+    "daily": "0 2 * * *",
+    "weekly": "0 2 * * 0",
+    "monthly": "0 2 1 * *",
+}
 
 
 def _add_job(job_id: str, func, cron_expr: str, args: list | None = None) -> None:
     try:
-        trigger = CronTrigger.from_crontab(cron_expr)
+        trigger = CronTrigger.from_crontab(_SCHEDULE_MAP.get(cron_expr, cron_expr))
 
         if scheduler.get_job(job_id):
             scheduler.reschedule_job(job_id, trigger=trigger)
@@ -202,7 +210,7 @@ def _add_job(job_id: str, func, cron_expr: str, args: list | None = None) -> Non
             scheduler.add_job(func, trigger, id=job_id, args=args or [], replace_existing=True)
 
     except Exception:
-        logger.exception("Failed to schedule job %s with cron '%s'", job_id, cron_expr)
+        logger.exception("Failed to schedule job", extra={"event_type": "maintenance", "details": json.dumps({"job_id": job_id, "cron": cron_expr})})
 
 
 # Scheduled task: runs bookmark sync for a source
@@ -210,7 +218,7 @@ async def _run_bookmark_sync(source_id: int) -> None:
     if _session_factory is None:
         return
 
-    logger.info("Bookmark sync starting for source %d", source_id, extra={"event_type": "sync"})
+    logger.info("Bookmark sync starting", extra={"event_type": "sync", "details": json.dumps({"source_id": source_id})})
 
     async with _session_factory() as db:
         try:
@@ -221,7 +229,7 @@ async def _run_bookmark_sync(source_id: int) -> None:
 
         except Exception:
             await db.rollback()
-            logger.exception("Bookmark sync failed for source %d", source_id, extra={"event_type": "sync"})
+            logger.exception("Bookmark sync failed", extra={"event_type": "sync", "details": json.dumps({"source_id": source_id})})
 
 
 # Scheduled task: checks all fics for updates
@@ -229,7 +237,7 @@ async def _run_update_check(source_id: int) -> None:
     if _session_factory is None:
         return
 
-    logger.info("Update check starting for source %d", source_id, extra={"event_type": "update_check"})
+    logger.info("Update check starting", extra={"event_type": "update_check", "details": json.dumps({"source_id": source_id})})
 
     async with _session_factory() as db:
         try:
@@ -240,7 +248,7 @@ async def _run_update_check(source_id: int) -> None:
 
         except Exception:
             await db.rollback()
-            logger.exception("Update check failed for source %d", source_id, extra={"event_type": "update_check"})
+            logger.exception("Update check failed", extra={"event_type": "update_check", "details": json.dumps({"source_id": source_id})})
 
 
 # Scheduled task: purges old system log entries
@@ -257,7 +265,7 @@ async def _run_log_purge() -> None:
             purged = await purge_old_logs(db)
             await db.commit()
 
-            logger.info("Log purge complete: removed %d old entries", purged, extra={"event_type": "maintenance"})
+            logger.info("Log purge complete", extra={"event_type": "maintenance", "details": json.dumps({"removed": purged})})
 
         except Exception:
             await db.rollback()
@@ -278,7 +286,7 @@ async def _run_download_cleanup() -> None:
             purged = await purge_old_jobs(db)
             await db.commit()
 
-            logger.info("Download cleanup complete: removed %d old jobs", purged, extra={"event_type": "maintenance"})
+            logger.info("Download cleanup complete", extra={"event_type": "maintenance", "details": json.dumps({"removed": purged})})
 
         except Exception:
             await db.rollback()
@@ -302,8 +310,8 @@ async def _run_audio_cache_cleanup() -> None:
             await db.commit()
 
             logger.info(
-                "Audio cache cleanup complete: %d expired, %d evicted, %d previews removed",
-                expired, evicted, previews, extra={"event_type": "maintenance"},
+                "Audio cache cleanup complete",
+                extra={"event_type": "maintenance", "details": json.dumps({"expired": expired, "evicted": evicted, "previews_removed": previews})},
             )
 
         except Exception:
@@ -325,7 +333,7 @@ async def _run_gpu_queue_processor() -> None:
             processed = await process_gpu_queue(db)
             await db.commit()
 
-            logger.info("GPU queue processing complete: %d jobs processed", processed, extra={"event_type": "gpu"})
+            logger.info("GPU queue processing complete", extra={"event_type": "gpu", "details": json.dumps({"processed": processed})})
 
         except Exception:
             await db.rollback()
@@ -346,7 +354,7 @@ async def _run_audio_preview_cleanup() -> None:
             purged = await purge_old_previews(db)
             await db.commit()
 
-            logger.info("Audio preview cleanup complete: removed %d old preview files", purged, extra={"event_type": "maintenance"})
+            logger.info("Audio preview cleanup complete", extra={"event_type": "maintenance", "details": json.dumps({"removed": purged})})
 
         except Exception:
             await db.rollback()
@@ -372,7 +380,7 @@ async def _run_scanner_poll() -> None:
             new_count, enriched = await run_poll_cycle(db)
             await db.commit()
 
-            logger.info("Scanner poll complete: %d new, %d enriched", new_count, enriched, extra={"event_type": "scanner"})
+            logger.info("Scanner poll complete", extra={"event_type": "scanner", "details": json.dumps({"new": new_count, "enriched": enriched})})
 
         except Exception:
             await db.rollback()
@@ -419,7 +427,7 @@ async def _run_storage_check() -> None:
                 )
 
             await db.commit()
-            logger.info("Storage check complete: %d warning(s) sent", len(warnings), extra={"event_type": "maintenance"})
+            logger.info("Storage check complete: warnings sent", extra={"event_type": "maintenance", "details": json.dumps({"warnings": len(warnings)})})
 
         except Exception:
             await db.rollback()
@@ -439,7 +447,7 @@ async def _run_scheduled_backup() -> None:
             result = await create_backup(db)
             await db.commit()
 
-            logger.info("Scheduled backup complete: %s", result["name"], extra={"event_type": "backup"})
+            logger.info("Scheduled backup complete", extra={"event_type": "backup", "details": json.dumps({"name": result["name"]})})
 
         except Exception:
             await db.rollback()

@@ -61,7 +61,7 @@ def get_vault_secrets(secret_path: str) -> dict | None:
             return response["data"]["data"]
 
         except Exception:
-            logger.warning("Vault unreachable via Docker secret. Falling back.", exc_info=True)
+            logger.warning("Vault unreachable via Docker secret — falling back to local secrets", exc_info=True, extra={"event_type": "vault"})
             return None
 
     try:
@@ -70,11 +70,11 @@ def get_vault_secrets(secret_path: str) -> dict | None:
         return get_secrets(config, secret_path)
 
     except ImportError:
-        logger.info("hunter_vault not installed. Skipping Vault integration.")
+        logger.info("hunter_vault not installed — skipping Vault integration", extra={"event_type": "vault"})
         return None
 
     except Exception:
-        logger.warning("Vault unreachable via hunter_vault. Falling back.", exc_info=True)
+        logger.warning("Vault unreachable via hunter_vault — falling back to local secrets", exc_info=True, extra={"event_type": "vault"})
         return None
 
 
@@ -104,7 +104,7 @@ def get_vault_client():
             return client
 
         except Exception:
-            logger.warning("Vault client authentication failed via Docker secret", exc_info=True)
+            logger.warning("Vault client authentication failed via Docker secret", exc_info=True, extra={"event_type": "vault"})
             return None
 
     try:
@@ -129,9 +129,9 @@ def get_vault_client():
         return client
 
     except ImportError:
-        logger.info("hunter_vault not installed. Cannot create Vault client.")
+        logger.info("hunter_vault not installed — cannot create Vault client", extra={"event_type": "vault"})
         return None
 
     except Exception:
-        logger.warning("Vault client authentication failed via hunter_vault", exc_info=True)
+        logger.warning("Vault client authentication failed via hunter_vault", exc_info=True, extra={"event_type": "vault"})
         return None

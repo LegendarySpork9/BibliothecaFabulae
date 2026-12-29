@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -67,7 +68,7 @@ async def update_config(
     settings_row.scanner_config_path = body.scanner_config_path
     await db.flush()
 
-    logger.info("Scanner config path updated to: %s", body.scanner_config_path)
+    logger.info("Scanner config path updated", extra={"event_type": "scanner", "details": json.dumps({"path": body.scanner_config_path})})
 
     from backend.core.scheduler import ensure_scanner_poll_job
     ensure_scanner_poll_job()
@@ -129,7 +130,7 @@ async def create_tag(
         )
 
     except ValueError as e:
-        logger.warning("Failed to create tracked tag: %s", e)
+        logger.warning("Failed to create tracked tag", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -147,7 +148,7 @@ async def update_tag(
         return await update_tracked_tag(db, index, body.track_from, body.display_name)
 
     except ValueError as e:
-        logger.warning("Failed to update tracked tag %d: %s", index, e)
+        logger.warning("Failed to update tracked tag", extra={"event_type": "scanner", "details": json.dumps({"index": index, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -165,7 +166,7 @@ async def delete_tag(
         return {"success": True}
 
     except ValueError as e:
-        logger.warning("Failed to delete tracked tag %d: %s", index, e)
+        logger.warning("Failed to delete tracked tag", extra={"event_type": "scanner", "details": json.dumps({"index": index, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -212,7 +213,7 @@ async def archive_discovery_endpoint(
         return await archive_discovery(db, discovery_id)
 
     except ValueError as e:
-        logger.warning("Failed to archive discovery %d: %s", discovery_id, e)
+        logger.warning("Failed to archive discovery", extra={"event_type": "scanner", "details": json.dumps({"discovery_id": discovery_id, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -229,7 +230,7 @@ async def dismiss_discovery_endpoint(
         return await dismiss_discovery(db, discovery_id)
 
     except ValueError as e:
-        logger.warning("Failed to dismiss discovery %d: %s", discovery_id, e)
+        logger.warning("Failed to dismiss discovery", extra={"event_type": "scanner", "details": json.dumps({"discovery_id": discovery_id, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -288,7 +289,7 @@ async def trigger_poll(
                 new_count, enriched = await run_poll_cycle(session)
                 await session.commit()
 
-                logger.info("Manual poll complete: %d new, %d enriched", new_count, enriched, extra={"event_type": "scanner"})
+                logger.info("Manual poll complete", extra={"event_type": "scanner", "details": json.dumps({"new": new_count, "enriched": enriched})})
 
             except Exception:
                 await session.rollback()

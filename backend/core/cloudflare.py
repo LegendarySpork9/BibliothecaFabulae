@@ -1,5 +1,6 @@
 # Load libraries
 import ipaddress
+import json
 import logging
 
 import httpx
@@ -28,14 +29,20 @@ def load_cloudflare_ips() -> None:
                     networks.append(ipaddress.ip_network(line))
 
         except Exception:
-            logger.warning("Failed to fetch Cloudflare IP ranges from %s", url)
+            logger.warning(
+                "Failed to fetch Cloudflare IP ranges",
+                extra={"event_type": "general", "details": json.dumps({"url": url})},
+            )
 
     if networks:
         _cf_networks = networks
-        logger.info("Loaded %d Cloudflare IP ranges", len(_cf_networks))
+        logger.info(
+            "Loaded Cloudflare IP ranges",
+            extra={"event_type": "general", "details": json.dumps({"range_count": len(_cf_networks)})},
+        )
 
     else:
-        logger.warning("No Cloudflare IP ranges loaded — CF trust mode will reject all requests")
+        logger.warning("No Cloudflare IP ranges loaded — CF trust mode will reject all requests", extra={"event_type": "general"})
 
 
 def is_cloudflare_ip(ip_str: str) -> bool:

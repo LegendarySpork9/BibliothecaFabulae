@@ -1,5 +1,6 @@
 # Load libraries
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -140,7 +141,7 @@ async def verify_totp_and_issue_tokens(
     totp_key = f"totp:{user_id}"
 
     if login_attempts.is_locked_out(totp_key):
-        logger.warning("TOTP locked out due to repeated failures for user_id: %d", user_id)
+        logger.warning("TOTP locked out due to repeated failures", extra={"event_type": "auth"})
         return False, None, None, False
 
     result = await db.execute(select(User).where(User.id == user_id))
@@ -157,7 +158,7 @@ async def verify_totp_and_issue_tokens(
 
     if not verify_totp(totp_secret, totp_code):
         login_attempts.record_failure(totp_key)
-        logger.warning("Failed TOTP verification for user_id: %d", user_id)
+        logger.warning("Failed TOTP verification", extra={"event_type": "auth"})
         return False, None, None, False
 
     login_attempts.clear(totp_key)
@@ -219,9 +220,8 @@ async def refresh_tokens(
 
         if parsed_ua != token_row.device_name:
             logger.warning(
-                "Refresh token device mismatch: expected %r, got %r",
-                token_row.device_name,
-                parsed_ua,
+                "Refresh token device mismatch",
+                extra={"event_type": "auth", "details": json.dumps({"expected": token_row.device_name, "received": parsed_ua})},
             )
             await db.delete(token_row)
             await db.flush()

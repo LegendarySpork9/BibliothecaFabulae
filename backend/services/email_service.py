@@ -1,5 +1,6 @@
 # Load libraries
 import asyncio
+import json
 import logging
 import smtplib
 from email.mime.multipart import MIMEMultipart
@@ -70,7 +71,7 @@ async def send_email(
     settings_row = result.scalar_one_or_none()
 
     if settings_row is None:
-        logger.warning("Cannot send email: settings not configured")
+        logger.warning("Cannot send email: settings not configured", extra={"event_type": "email"})
         return False
 
     has_graph_secret = settings_row.graph_client_secret_encrypted or (_get_vault_smtp_secrets() or {}).get("graph_client_secret")
@@ -81,7 +82,7 @@ async def send_email(
     if settings_row.smtp_host:
         return await _send_via_smtp(db, settings_row, subject, body, html_body)
 
-    logger.warning("Cannot send email: neither Graph API nor SMTP configured")
+    logger.warning("Cannot send email: neither Graph API nor SMTP configured", extra={"event_type": "email"})
     return False
 
 
@@ -99,7 +100,7 @@ async def _send_via_graph(
         client_secret = _decrypt_graph_client_secret(settings_row)
 
         if not client_secret:
-            logger.warning("Graph API email failed: no client secret available")
+            logger.warning("Graph API email failed: no client secret available", extra={"event_type": "email"})
             return False
 
         token = await asyncio.to_thread(
@@ -181,9 +182,8 @@ def _acquire_graph_token(tenant_id: str, client_id: str, client_secret: str) -> 
         return result["access_token"]
 
     logger.error(
-        "Graph API token acquisition failed: %s - %s",
-        result.get("error", "unknown"),
-        result.get("error_description", "no description"),
+        "Graph API token acquisition failed",
+        extra={"event_type": "email", "details": json.dumps({"error": result.get("error", "unknown"), "description": result.get("error_description", "no description")})},
     )
     return None
 
@@ -243,7 +243,7 @@ async def test_graph_connection(db: AsyncSession) -> dict:
     if settings_row is None or not settings_row.graph_tenant_id or not settings_row.graph_client_id:
         return {"success": False, "message": "Graph API not configured"}
 
-    logger.info("Testing Graph API connection for tenant: %s", settings_row.graph_tenant_id)
+    logger.info("Testing Graph API connection", extra={"event_type": "email", "details": json.dumps({"tenant_id": settings_row.graph_tenant_id})})
 
     try:
         client_secret = _decrypt_graph_client_secret(settings_row)
@@ -261,11 +261,11 @@ async def test_graph_connection(db: AsyncSession) -> dict:
         if token is None:
             return {"success": False, "message": "Token acquisition failed — check tenant ID, client ID and secret"}
 
-        logger.info("Graph API connection test successful")
+        logger.info("Graph API connection test successful", extra={"event_type": "email"})
         return {"success": True, "message": "Token acquired successfully"}
 
     except Exception as e:
-        logger.exception("Graph API connection test failed")
+        logger.exception("Graph API connection test failed", extra={"event_type": "email"})
         return {"success": False, "message": str(e)}
 
 
@@ -290,7 +290,7 @@ def test_smtp_with_values(
 
         server.quit()
 
-        logger.info("SMTP connection test successful")
+        logger.info("SMTP connection test successful", extra={"event_type": "email"})
         return {"success": True, "message": "Connection successful"}
 
     except smtplib.SMTPAuthenticationError:
@@ -303,7 +303,7 @@ def test_smtp_with_values(
         return {"success": False, "message": "Connection timed out"}
 
     except Exception as e:
-        logger.exception("SMTP connection test failed")
+        logger.exception("SMTP connection test failed", extra={"event_type": "email"})
         return {"success": False, "message": str(e)}
 
 
@@ -315,7 +315,7 @@ async def test_smtp_connection(db: AsyncSession) -> dict:
     if settings_row is None or not settings_row.smtp_host:
         return {"success": False, "message": "SMTP not configured"}
 
-    logger.info("Testing SMTP connection: %s:%d", settings_row.smtp_host, settings_row.smtp_port)
+    logger.info("Testing SMTP connection", extra={"event_type": "email", "details": json.dumps({"host": settings_row.smtp_host, "port": settings_row.smtp_port})})
 
     try:
         smtp_password = _decrypt_smtp_password(settings_row)
@@ -332,21 +332,21 @@ async def test_smtp_connection(db: AsyncSession) -> dict:
 
         server.quit()
 
-        logger.info("SMTP connection test successful")
+        logger.info("SMTP connection test successful", extra={"event_type": "email"})
         return {"success": True, "message": "Connection successful"}
 
     except smtplib.SMTPAuthenticationError:
-        logger.warning("SMTP authentication failed")
+        logger.warning("SMTP authentication failed", extra={"event_type": "email"})
         return {"success": False, "message": "Authentication failed"}
 
     except smtplib.SMTPConnectError:
-        logger.warning("SMTP connection refused")
+        logger.warning("SMTP connection refused", extra={"event_type": "email"})
         return {"success": False, "message": "Connection refused"}
 
     except TimeoutError:
-        logger.warning("SMTP connection timed out")
+        logger.warning("SMTP connection timed out", extra={"event_type": "email"})
         return {"success": False, "message": "Connection timed out"}
 
     except Exception as e:
-        logger.exception("SMTP connection test failed")
+        logger.exception("SMTP connection test failed", extra={"event_type": "email"})
         return {"success": False, "message": str(e)}

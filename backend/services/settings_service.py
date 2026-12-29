@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 import os
 import re
@@ -90,7 +91,7 @@ async def update_storage_path(db: AsyncSession, path: str) -> dict:
 
 # Updates the UI theme preference
 async def update_theme(db: AsyncSession, theme: str) -> dict:
-    logger.info("Updating theme to: %s", theme)
+    logger.info("Updating theme", extra={"event_type": "settings", "details": json.dumps({"theme": theme})})
 
     if theme not in ("dark", "light"):
         raise ValueError("Theme must be 'dark' or 'light'")
@@ -104,7 +105,7 @@ async def update_theme(db: AsyncSession, theme: str) -> dict:
     settings_row.theme = theme
     await db.flush()
 
-    logger.info("Theme updated: %s", theme)
+    logger.info("Theme updated", extra={"event_type": "settings", "details": json.dumps({"theme": theme})})
 
     return {"theme": theme}
 
@@ -174,7 +175,7 @@ async def update_graph_api(
 
 
 async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
-    logger.info("Updating backup settings: %s / %s", location, schedule)
+    logger.info("Updating backup settings", extra={"event_type": "settings", "details": json.dumps({"location": location, "schedule": schedule})})
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -185,14 +186,14 @@ async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
     settings_row.backup_schedule = schedule
     await db.flush()
 
-    logger.info("Backup settings updated: %s / %s", location, schedule)
+    logger.info("Backup settings updated", extra={"event_type": "settings", "details": json.dumps({"location": location, "schedule": schedule})})
 
     return {"backup_location": location, "backup_schedule": schedule}
 
 
 # Updates the number of days a device is remembered
 async def update_remember_device(db: AsyncSession, days: int) -> dict:
-    logger.info("Updating remember device days to: %d", days)
+    logger.info("Updating remember device days", extra={"event_type": "settings", "details": json.dumps({"days": days})})
 
     if days < 1 or days > 365:
         raise ValueError("Remember device days must be between 1 and 365")
@@ -206,7 +207,7 @@ async def update_remember_device(db: AsyncSession, days: int) -> dict:
     settings_row.remember_device_days = days
     await db.flush()
 
-    logger.info("Remember device days updated: %d", days)
+    logger.info("Remember device days updated", extra={"event_type": "settings", "details": json.dumps({"days": days})})
 
     return {"remember_device_days": days}
 
@@ -265,7 +266,7 @@ async def regenerate_totp(db: AsyncSession, user_id: int) -> dict:
     totp_uri = generate_totp_uri(totp_secret, user.username)
     qr_code_base64 = generate_qr_base64(totp_uri)
 
-    logger.info("TOTP regeneration initiated for user: %s", user.username)
+    logger.info("TOTP regeneration initiated", extra={"event_type": "auth", "details": json.dumps({"username": user.username})})
 
     return {
         "totp_secret": totp_secret,
@@ -281,7 +282,7 @@ async def confirm_new_totp(
     totp_code: str,
     pending_secret: str,
 ) -> dict:
-    logger.info("Confirming TOTP replacement for user_id: %d", user_id)
+    logger.info("Confirming TOTP replacement", extra={"event_type": "auth"})
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
@@ -295,7 +296,7 @@ async def confirm_new_totp(
     user.totp_verified = True
     await db.flush()
 
-    logger.info("TOTP confirmed and replaced for user: %s", user.username)
+    logger.info("TOTP confirmed and replaced", extra={"event_type": "auth", "details": json.dumps({"username": user.username})})
 
     return {"success": True}
 

@@ -61,7 +61,7 @@ def _read_config_file(config_path: str) -> dict | None:
             return json.load(f)
 
     except (json.JSONDecodeError, OSError) as e:
-        logger.error("Failed to read scanner config: %s", e)
+        logger.error("Failed to read scanner config", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         return None
 
 
@@ -125,7 +125,7 @@ def _write_config_file(config_path: str, data: dict) -> bool:
         return True
 
     except OSError as e:
-        logger.error("Failed to write scanner config: %s", e)
+        logger.error("Failed to write scanner config", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         return False
 
 
@@ -273,7 +273,10 @@ async def update_tracked_tag(
 
     rel = relationships[index]
 
-    logger.info("Updated tracked tag at index %d: %s/%s", index, rel.get("site"), rel.get("tag"))
+    logger.info(
+        "Tracked tag updated", extra={"event_type": "scanner", "source_site": rel.get("site"),
+        "details": json.dumps({"index": index, "tag": rel.get("tag")})},
+    )
 
     return {
         "index": index,
@@ -368,7 +371,7 @@ def _sync_to_scanner_vault(username: str, password: str) -> bool:
     client = get_vault_client()
 
     if not client:
-        logger.warning("Cannot sync AO3 credentials to scanner Vault: Vault client unavailable")
+        logger.warning("Cannot sync AO3 credentials to scanner Vault: client unavailable", extra={"event_type": "scanner", "source_site": "ao3"})
         return False
 
     try:
@@ -380,7 +383,7 @@ def _sync_to_scanner_vault(username: str, password: str) -> bool:
         return True
 
     except Exception:
-        logger.warning("Failed to sync AO3 credentials to scanner Vault", exc_info=True)
+        logger.warning("Failed to sync AO3 credentials to scanner Vault", exc_info=True, extra={"event_type": "scanner", "source_site": "ao3"})
         return False
 
 

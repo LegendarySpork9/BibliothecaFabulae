@@ -107,7 +107,7 @@ async def create_voice_profile(
     source_metadata: str | None = None,
     clip_duration: float = 0.0,
 ) -> dict:
-    logger.info("Creating voice profile: \"%s\"", name)
+    logger.info("Creating voice profile: \"%s\"", name, extra={"event_type": "voice_profile"})
     profile = VoiceProfile(
         name=name,
         reference_clip_path=clip_path,

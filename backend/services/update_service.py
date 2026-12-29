@@ -51,7 +51,7 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
     if fic is None:
         raise ValueError("Fic not found")
 
-    logger.info("Update check started for fic %d: \"%s\"", fic_id, fic.title)
+    logger.info("Update check started: \"%s\"", fic.title, extra={"event_type": "update_check", "source_site": fic.source_site, "details": json.dumps({"fic_id": fic_id})})
 
     if not fic.epub_path or not os.path.exists(fic.epub_path):
         return {"fic_id": fic_id, "has_updates": False, "error": "No EPUB file found"}
@@ -319,7 +319,7 @@ async def check_all_fic_updates(
     progress_callback=None,
     suppress_notification: bool = False,
 ) -> dict:
-    logger.info("Batch update check started%s", f" for site {source_site}" if source_site else "")
+    logger.info("Batch update check started", extra={"event_type": "update_check", "source_site": source_site})
 
     query = select(Fic).where(Fic.is_source_available == True)  # noqa: E712
 

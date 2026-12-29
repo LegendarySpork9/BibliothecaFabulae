@@ -238,7 +238,7 @@ async def update_collection(
 
     if filter_rule is not None and col.collection_type == "smart":
         col.filter_rule = filter_rule
-        logger.info("Updated filter rule for smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.info("Updated filter rule for smart collection \"%s\"", col.name, extra={"event_type": "collection", "details": json.dumps({"collection_id": collection_id})})
 
     await db.flush()
 
@@ -380,7 +380,7 @@ async def _scrape_series_metadata_background(collection_id: int, source_site: st
                                                 col.cover_image_path = filepath
 
                                 except Exception:
-                                    logging.getLogger(__name__).warning("Failed to download cover image for collection %d", collection_id, exc_info=True)
+                                    logging.getLogger(__name__).warning("Failed to download cover image", exc_info=True, extra={"event_type": "collection", "details": json.dumps({"collection_id": collection_id})})
 
                             if metadata:
                                 col.metadata_json = json.dumps(metadata)
@@ -396,7 +396,7 @@ async def _scrape_series_metadata_background(collection_id: int, source_site: st
                         raise
 
     except Exception:
-        logging.getLogger(__name__).exception("Background series metadata scrape failed")
+        logging.getLogger(__name__).exception("Background series metadata scrape failed", extra={"event_type": "collection"})
 
 
 # Adds a fic to a collection with optional position
@@ -415,7 +415,7 @@ async def add_fic_to_collection(
         raise ValueError("Collection not found")
 
     if col.collection_type == "smart":
-        logger.warning("Rejected manual add to smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.warning("Rejected manual add to smart collection \"%s\"", col.name, extra={"event_type": "collection"})
         raise ValueError("Cannot manually add fics to a smart collection")
 
     fic_result = await db.execute(select(Fic).where(Fic.id == fic_id))
@@ -466,7 +466,7 @@ async def remove_fic_from_collection(
     col = col_result.scalar_one_or_none()
 
     if col and col.collection_type == "smart":
-        logger.warning("Rejected manual remove from smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.warning("Rejected manual remove from smart collection \"%s\"", col.name, extra={"event_type": "collection"})
         raise ValueError("Cannot manually remove fics from a smart collection")
 
     await db.execute(

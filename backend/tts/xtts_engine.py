@@ -62,7 +62,7 @@ async def _get_local_model():
         if _local_model is not None:
             return _local_model
 
-        logger.info("Loading XTTS v2 model for local CPU inference...")
+        logger.info("Loading XTTS v2 model for local CPU inference", extra={"event_type": "tts"})
 
         def _load():
             import torch
@@ -79,7 +79,7 @@ async def _get_local_model():
             return model
 
         _local_model = await asyncio.to_thread(_load)
-        logger.info("XTTS v2 model loaded successfully")
+        logger.info("XTTS v2 model loaded successfully", extra={"event_type": "tts"})
 
     return _local_model
 
@@ -371,7 +371,7 @@ async def generate_character_chapter_audio(
         pause_file = await _get_pause_file(default_narrator, os.path.dirname(output_dir))
 
     except Exception:
-        logger.warning("Failed to generate pause file")
+        logger.warning("Failed to generate pause file", extra={"event_type": "tts"})
         pause_file = None
 
     import shutil

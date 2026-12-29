@@ -433,16 +433,16 @@ async def remove_fic(
         from backend.models.fic import Fic
 
         fic_row = (await db.execute(select(Fic.title, Fic.source_site).where(Fic.id == fic_id))).one_or_none()
-        logger.info("Deleting fic: %s", fic_row[0] if fic_row else fic_id, extra={"event_type": "import"})
+        logger.info("Deleting fic", extra={"event_type": "import", "details": json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None})})
         await delete_fic(db, fic_id)
         logger.info(
-            "Fic deleted: %s", fic_row[0] if fic_row else fic_id,
+            "Fic deleted",
             extra={"event_type": "import", "source_site": fic_row[1] if fic_row else None,
                    "details": json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None})},
         )
 
     except ValueError as e:
-        logger.warning("Fic deletion failed for %d: %s", fic_id, e, extra={"event_type": "import"})
+        logger.warning("Fic deletion failed", extra={"event_type": "import", "details": json.dumps({"fic_id": fic_id, "error": str(e)})})
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),

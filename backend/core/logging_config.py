@@ -1,5 +1,6 @@
 # Load libraries
 import asyncio
+import json
 import logging
 import os
 import re
@@ -13,6 +14,21 @@ from backend.core.config import settings
 _SENSITIVE_PATTERN = re.compile(
     r'(?i)(password|secret|token|key|authorization|cookie)["\s:=]+\S+',
 )
+
+_JOB_PATTERN = re.compile(
+    r'"([^"(]+?)\s*\(trigger:\s*(.+?)(?:,\s*next run at:\s*([^)]+))?\)"'
+)
+
+_JOB_NAME_MAP = {
+    "_run_bookmark_sync": "Bookmark sync",
+    "_run_update_check": "Update check",
+    "_run_log_purge": "Log purge",
+    "_run_download_cleanup": "Download cleanup",
+    "_run_audio_cache_cleanup": "Audio cache cleanup",
+    "_run_gpu_queue_processor": "GPU queue processor",
+    "_run_audio_preview_cleanup": "Audio preview cleanup",
+    "_run_scanner_poll": "Scanner poll",
+}
 
 _LEVEL_MAP = {
     "DEBUG": "debug",
@@ -104,6 +120,38 @@ def setup_logging() -> None:
     console_handler.addFilter(redact_filter)
     root_logger.addHandler(console_handler)
 
+    aps_filter = _APSchedulerFilter()
+
+    for name in ("apscheduler.executors.default", "apscheduler.scheduler"):
+        logging.getLogger(name).addFilter(aps_filter)
+
+
+# Rewrites verbose APScheduler job messages into clean summaries with structured details
+class _APSchedulerFilter(logging.Filter):
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        formatted = record.getMessage()
+        match = _JOB_PATTERN.search(formatted)
+
+        if match:
+            func_name = match.group(1).strip()
+            trigger = match.group(2)
+            next_run = match.group(3)
+
+            readable = _JOB_NAME_MAP.get(func_name, func_name.lstrip("_").replace("_", " ").title())
+            record.msg = _JOB_PATTERN.sub(f'"{readable}"', formatted)
+            record.args = None
+            record.event_type = "scheduler"
+
+            extra = {"trigger": trigger}
+
+            if next_run:
+                extra["next_run"] = next_run.strip()
+
+            record.details = json.dumps(extra)
+
+        return True
+
 
 def attach_db_handler(session_factory: async_sessionmaker) -> None:
     handler = SystemLogHandler(session_factory)
@@ -112,5 +160,12 @@ def attach_db_handler(session_factory: async_sessionmaker) -> None:
     backend_logger = logging.getLogger("backend")
     backend_logger.addHandler(handler)
 
+    aps_handler = SystemLogHandler(session_factory)
+    aps_handler.addFilter(_RedactingFilter())
+
+    aps_filter = _APSchedulerFilter()
     apscheduler_logger = logging.getLogger("apscheduler")
-    apscheduler_logger.addHandler(handler)
+    apscheduler_logger.addHandler(aps_handler)
+
+    for name in ("apscheduler.executors.default", "apscheduler.scheduler"):
+        logging.getLogger(name).addFilter(aps_filter)

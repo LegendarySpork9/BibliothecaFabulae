@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -57,10 +58,16 @@ async def lifespan(app: FastAPI):
         _test = get_vault_secrets("bibliotheca-fabulae/sources")
 
         if _test is not None:
-            _startup_logger.info("Vault connected at %s", settings.VAULT_ADDR)
-            
+            _startup_logger.info(
+                "Vault connected",
+                extra={"event_type": "vault", "details": json.dumps({"address": settings.VAULT_ADDR})},
+            )
+
         else:
-            _startup_logger.warning("Vault configured at %s but unreachable — using local secrets", settings.VAULT_ADDR)
+            _startup_logger.warning(
+                "Vault configured but unreachable — using local secrets",
+                extra={"event_type": "vault", "details": json.dumps({"address": settings.VAULT_ADDR})},
+            )
 
     from backend.core.cloudflare import load_cloudflare_ips
     load_cloudflare_ips()

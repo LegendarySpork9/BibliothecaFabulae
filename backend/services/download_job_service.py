@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 from datetime import timedelta
 
@@ -146,7 +147,7 @@ async def purge_old_jobs(
     completed_days: int = 7,
     failed_days: int = 30,
 ) -> int:
-    logger.info("Purging old download jobs (completed > %d days, failed > %d days)", completed_days, failed_days)
+    logger.info("Purging old download jobs", extra={"event_type": "maintenance", "details": json.dumps({"completed_days": completed_days, "failed_days": failed_days})})
     now = utcnow()
     total_purged = 0
 
@@ -171,7 +172,7 @@ async def purge_old_jobs(
     await db.flush()
 
     if total_purged > 0:
-        logger.info("Purged %d old download jobs", total_purged)
+        logger.info("Purged %d old download jobs", total_purged, extra={"event_type": "maintenance"})
 
     return total_purged
 
