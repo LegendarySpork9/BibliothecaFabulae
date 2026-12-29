@@ -62,7 +62,7 @@ async def preview_voice(
 
     safe_name = os.path.basename(voice_short_name)
 
-    if not safe_name or safe_name != voice_short_name:
+    if not safe_name or safe_name != voice_short_name or "\\" in voice_short_name:
         raise HTTPException(status_code=400, detail="Invalid voice name")
 
     storage_path = await _get_storage_path(db)
