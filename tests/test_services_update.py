@@ -8,15 +8,14 @@ from backend.core.utils import utcnow
 from backend.models.chapter_version import ChapterVersion
 from backend.models.fic import Chapter, Fic
 from backend.services.update_service import (
-    can_check_bulk,
-    can_check_fic,
+    _can_check_bulk,
+    _can_check_fic,
     get_chapter_version_content,
     get_chapter_versions,
     get_update_check_status,
 )
 
 
-# Test that the initial status shows nothing running
 @pytest.mark.asyncio
 async def test_get_update_check_status_initial():
     status = get_update_check_status()
@@ -25,16 +24,14 @@ async def test_get_update_check_status_initial():
     assert status["checking_fic_ids"] == []
 
 
-# Test that can_check_fic returns True when nothing is running
 @pytest.mark.asyncio
 async def test_can_check_fic_true():
-    assert can_check_fic(1) is True
+    assert _can_check_fic(1) is True
 
 
-# Test that can_check_bulk returns True when nothing is running
 @pytest.mark.asyncio
 async def test_can_check_bulk_true():
-    assert can_check_bulk() is True
+    assert _can_check_bulk() is True
 
 
 # Test that get_chapter_versions returns an empty list for a chapter with no versions

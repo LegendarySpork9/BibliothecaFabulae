@@ -16,9 +16,9 @@ from backend.services.audio_service import (
     delete_fic_audio,
     enforce_storage_budget,
     get_audio_file_path,
-    get_audio_job_for_chapter,
+    _get_audio_job_for_chapter,
     get_audio_job_status,
-    get_audio_storage_config,
+    _get_audio_storage_config,
     get_audio_storage_usage,
     get_cached_audio,
     get_cached_fics_summary,
@@ -167,24 +167,24 @@ async def test_get_audio_job_status_missing_returns_none(db_session: AsyncSessio
     assert result is None
 
 
-# --- get_audio_job_for_chapter ---
+# --- _get_audio_job_for_chapter ---
 
 
 @pytest.mark.asyncio
-async def test_get_audio_job_for_chapter_returns_latest(db_session: AsyncSession):
+async def test__get_audio_job_for_chapter_returns_latest(db_session: AsyncSession):
     fic = await _make_fic(db_session, "gjfc_1")
     chapter = await _make_chapter(db_session, fic.id)
 
     await start_audio_generation(db_session, fic.id, chapter.id, "en-US-JennyNeural")
-    result = await get_audio_job_for_chapter(db_session, chapter.id)
+    result = await _get_audio_job_for_chapter(db_session, chapter.id)
 
     assert result is not None
     assert result["status"] == "queued"
 
 
 @pytest.mark.asyncio
-async def test_get_audio_job_for_chapter_missing_returns_none(db_session: AsyncSession):
-    result = await get_audio_job_for_chapter(db_session, 99999)
+async def test__get_audio_job_for_chapter_missing_returns_none(db_session: AsyncSession):
+    result = await _get_audio_job_for_chapter(db_session, 99999)
     assert result is None
 
 
@@ -374,12 +374,12 @@ async def test_delete_fic_audio_returns_zero_when_nothing_cached(
     assert deleted == 0
 
 
-# --- get_audio_storage_config ---
+# --- _get_audio_storage_config ---
 
 
 @pytest.mark.asyncio
-async def test_get_audio_storage_config_defaults(db_session: AsyncSession):
-    config = await get_audio_storage_config(db_session)
+async def test__get_audio_storage_config_defaults(db_session: AsyncSession):
+    config = await _get_audio_storage_config(db_session)
 
     assert config["max_budget_mb"] == 5000
     assert config["cache_ttl_days"] == 7
@@ -387,11 +387,11 @@ async def test_get_audio_storage_config_defaults(db_session: AsyncSession):
 
 
 @pytest.mark.asyncio
-async def test_get_audio_storage_config_creates_if_missing(db_session: AsyncSession):
-    config = await get_audio_storage_config(db_session)
+async def test__get_audio_storage_config_creates_if_missing(db_session: AsyncSession):
+    config = await _get_audio_storage_config(db_session)
     assert config is not None
 
-    config2 = await get_audio_storage_config(db_session)
+    config2 = await _get_audio_storage_config(db_session)
     assert config2["max_budget_mb"] == config["max_budget_mb"]
 
 

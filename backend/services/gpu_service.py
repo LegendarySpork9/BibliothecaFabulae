@@ -165,7 +165,7 @@ async def queue_gpu_job(
 
 
 # Returns the status of a single GPU queue entry
-async def get_gpu_queue_status(db: AsyncSession, queue_id: int) -> dict | None:
+async def _get_gpu_queue_status(db: AsyncSession, queue_id: int) -> dict | None:
     result = await db.execute(
         select(GPUJobQueue).where(GPUJobQueue.id == queue_id)
     )

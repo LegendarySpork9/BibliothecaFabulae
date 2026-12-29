@@ -314,6 +314,76 @@ async def remove_tracked_tag(db: AsyncSession, index: int) -> bool:
     return True
 
 
+async def sync_ao3_credentials_to_scanner(db: AsyncSession) -> bool:
+    from backend.services.source_service import get_source_credentials
+
+    auth_data = await get_source_credentials(db, "ao3")
+
+    if not auth_data:
+        return False
+
+    try:
+        creds = json.loads(auth_data)
+        username = creds.get("username", "").strip()
+        password = creds.get("password", "").strip()
+        
+    except Exception:
+        return False
+
+    if not username or not password:
+        return False
+
+    config_path = await _get_config_path(db)
+
+    if not config_path:
+        return False
+
+    data = _read_config_file(config_path)
+
+    if data is None:
+        return False
+
+    scanner_vault = data.get("vault", {})
+
+    if scanner_vault.get("address") and scanner_vault.get("role_id"):
+        return _sync_to_scanner_vault(username, password)
+
+    existing = data.get("ao3", {})
+
+    if existing.get("username") == username and existing.get("password") == password:
+        return False
+
+    data["ao3"] = {"username": username, "password": password}
+
+    if not _write_config_file(config_path, data):
+        return False
+
+    logger.info("Synced AO3 credentials to scanner config file", extra={"event_type": "scanner", "source_site": "ao3"})
+    return True
+
+
+def _sync_to_scanner_vault(username: str, password: str) -> bool:
+    from backend.core.vault import get_vault_client
+
+    client = get_vault_client()
+
+    if not client:
+        logger.warning("Cannot sync AO3 credentials to scanner Vault: Vault client unavailable")
+        return False
+
+    try:
+        client.secrets.kv.v2.create_or_update_secret(
+            path="archive-scanner/ao3",
+            secret={"username": username, "password": password},
+        )
+        logger.info("Synced AO3 credentials to scanner Vault path", extra={"event_type": "scanner", "source_site": "ao3"})
+        return True
+
+    except Exception:
+        logger.warning("Failed to sync AO3 credentials to scanner Vault", exc_info=True)
+        return False
+
+
 # Generates a storage config snippet for the Scanner's config.json
 async def generate_config_snippet(db: AsyncSession) -> dict:
     result = await db.execute(select(Settings).where(Settings.id == 1))

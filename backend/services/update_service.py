@@ -21,13 +21,11 @@ def get_update_check_status() -> dict:
     }
 
 
-# Returns True if an update check can be started for the given fic
-def can_check_fic(fic_id: int) -> bool:
+def _can_check_fic(fic_id: int) -> bool:
     return not _bulk_check_running and fic_id not in _checking_fic_ids
 
 
-# Returns True if a bulk update check can be started
-def can_check_bulk() -> bool:
+def _can_check_bulk() -> bool:
     return not _bulk_check_running and len(_checking_fic_ids) == 0
 
 from backend.core.utils import utcnow
@@ -70,8 +68,7 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
     if source:
         auth_type = source.auth_type or "none"
 
-        if source.auth_data_encrypted:
-            auth_data = await get_source_auth_data(db, source.id)
+        auth_data = await get_source_auth_data(db, source.id)
 
         if source.rate_limit_config:
             rl = json.loads(source.rate_limit_config)

@@ -11,7 +11,7 @@ from backend.core.config import settings
 from backend.core.encryption import encrypt
 from backend.models.settings import Settings as SettingsModel
 from backend.models.user import User
-from backend.services.system_log_service import create_log
+from backend.models.system_log import SystemLog
 
 
 async def _setup(db: AsyncSession) -> dict[str, str]:
@@ -47,8 +47,8 @@ async def test_list_logs_empty(client: AsyncClient, db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_list_logs_with_entries(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Import started", source_site="ao3")
-    await create_log(db_session, "error", "import", "Import failed", source_site="ao3", details='{"error": "timeout"}')
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Import started", source_site="ao3"))
+    db_session.add(SystemLog(log_level="error", event_type="import", message="Import failed", source_site="ao3", details='{"error": "timeout"}'))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs", headers=headers)
@@ -60,8 +60,8 @@ async def test_list_logs_with_entries(client: AsyncClient, db_session: AsyncSess
 @pytest.mark.asyncio
 async def test_filter_by_level(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Info log")
-    await create_log(db_session, "error", "import", "Error log")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Info log"))
+    db_session.add(SystemLog(log_level="error", event_type="import", message="Error log"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?log_level=error", headers=headers)
@@ -73,8 +73,8 @@ async def test_filter_by_level(client: AsyncClient, db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_filter_by_event_type(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Import log")
-    await create_log(db_session, "info", "sync", "Sync log")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Import log"))
+    db_session.add(SystemLog(log_level="info", event_type="sync", message="Sync log"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?event_type=sync", headers=headers)
@@ -86,8 +86,8 @@ async def test_filter_by_event_type(client: AsyncClient, db_session: AsyncSessio
 @pytest.mark.asyncio
 async def test_filter_by_source_site(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "AO3 log", source_site="ao3")
-    await create_log(db_session, "info", "import", "FFNet log", source_site="ffnet")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="AO3 log", source_site="ao3"))
+    db_session.add(SystemLog(log_level="info", event_type="import", message="FFNet log", source_site="ffnet"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?source_site=ao3", headers=headers)
@@ -99,8 +99,8 @@ async def test_filter_by_source_site(client: AsyncClient, db_session: AsyncSessi
 @pytest.mark.asyncio
 async def test_search_logs(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Import of Dragon fic started")
-    await create_log(db_session, "info", "import", "Import of Space fic started")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Import of Dragon fic started"))
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Import of Space fic started"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?search=Dragon", headers=headers)
@@ -111,9 +111,9 @@ async def test_search_logs(client: AsyncClient, db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_log_stats(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Log 1")
-    await create_log(db_session, "info", "sync", "Log 2")
-    await create_log(db_session, "error", "import", "Log 3")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Log 1"))
+    db_session.add(SystemLog(log_level="info", event_type="sync", message="Log 2"))
+    db_session.add(SystemLog(log_level="error", event_type="import", message="Log 3"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs/stats", headers=headers)
@@ -127,7 +127,7 @@ async def test_log_stats(client: AsyncClient, db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_purge_logs(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Recent log")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Recent log"))
     await db_session.commit()
 
     resp = await client.request(
@@ -144,9 +144,9 @@ async def test_purge_logs(client: AsyncClient, db_session: AsyncSession):
 @pytest.mark.asyncio
 async def test_filter_logs_by_level(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "sync", "Sync log info")
-    await create_log(db_session, "error", "sync", "Sync log error")
-    await create_log(db_session, "warning", "sync", "Sync log warning")
+    db_session.add(SystemLog(log_level="info", event_type="sync", message="Sync log info"))
+    db_session.add(SystemLog(log_level="error", event_type="sync", message="Sync log error"))
+    db_session.add(SystemLog(log_level="warning", event_type="sync", message="Sync log warning"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?log_level=error", headers=headers)
@@ -159,9 +159,9 @@ async def test_filter_logs_by_level(client: AsyncClient, db_session: AsyncSessio
 @pytest.mark.asyncio
 async def test_search_logs_by_message(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Unicorn fic imported successfully")
-    await create_log(db_session, "info", "import", "Dragon fic imported successfully")
-    await create_log(db_session, "error", "import", "Unicorn fic download failed")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Unicorn fic imported successfully"))
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Dragon fic imported successfully"))
+    db_session.add(SystemLog(log_level="error", event_type="import", message="Unicorn fic download failed"))
     await db_session.commit()
 
     resp = await client.get("/api/system-logs?search=Unicorn", headers=headers)
@@ -175,8 +175,8 @@ async def test_search_logs_by_message(client: AsyncClient, db_session: AsyncSess
 @pytest.mark.asyncio
 async def test_purge_old_logs(client: AsyncClient, db_session: AsyncSession):
     headers = await _setup(db_session)
-    await create_log(db_session, "info", "import", "Old log entry")
-    await create_log(db_session, "info", "sync", "Another old log")
+    db_session.add(SystemLog(log_level="info", event_type="import", message="Old log entry"))
+    db_session.add(SystemLog(log_level="info", event_type="sync", message="Another old log"))
     await db_session.commit()
 
     before_resp = await client.get("/api/system-logs", headers=headers)

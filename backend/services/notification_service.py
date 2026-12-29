@@ -48,7 +48,7 @@ async def create_notification(
         settings_result = await db.execute(select(Settings).where(Settings.id == 1))
         settings_row = settings_result.scalar_one_or_none()
 
-        if settings_row and settings_row.smtp_host:
+        if settings_row and (settings_row.smtp_host or settings_row.graph_tenant_id):
             email_body = detail or message
             asyncio.ensure_future(_send_notification_email(db, title, email_body))
 

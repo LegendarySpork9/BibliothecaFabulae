@@ -111,3 +111,6 @@ def attach_db_handler(session_factory: async_sessionmaker) -> None:
 
     backend_logger = logging.getLogger("backend")
     backend_logger.addHandler(handler)
+
+    apscheduler_logger = logging.getLogger("apscheduler")
+    apscheduler_logger.addHandler(handler)

@@ -49,6 +49,19 @@ async def lifespan(app: FastAPI):
     from backend.core.database import async_session
     attach_db_handler(async_session)
 
+    import logging as _logging
+    _startup_logger = _logging.getLogger(__name__)
+
+    if settings.VAULT_ADDR:
+        from backend.core.vault import get_vault_secrets
+        _test = get_vault_secrets("bibliotheca-fabulae/sources")
+
+        if _test is not None:
+            _startup_logger.info("Vault connected at %s", settings.VAULT_ADDR)
+            
+        else:
+            _startup_logger.warning("Vault configured at %s but unreachable — using local secrets", settings.VAULT_ADDR)
+
     from backend.core.cloudflare import load_cloudflare_ips
     load_cloudflare_ips()
 

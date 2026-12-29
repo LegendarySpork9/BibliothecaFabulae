@@ -135,7 +135,7 @@ async def sync_ffnet_favourites(db: AsyncSession, source_id: int) -> SyncResult:
         from backend.services.source_service import get_source_config_data
         config_data = await get_source_config_data(db, source.id)
 
-    if source.auth_data_encrypted and source.auth_type == "cookies":
+    if source.auth_type == "cookies":
         from backend.services.source_service import get_source_auth_data
         auth_cookies = await get_source_auth_data(db, source.id)
 

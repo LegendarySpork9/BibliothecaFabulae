@@ -22,6 +22,43 @@ GRAPH_SEND_URL = "https://graph.microsoft.com/v1.0/users/{sender}/sendMail"
 GRAPH_SCOPES = ["https://graph.microsoft.com/.default"]
 
 
+def _get_vault_smtp_secrets() -> dict | None:
+    from backend.core.vault import get_vault_secrets
+    return get_vault_secrets("bibliotheca-fabulae/smtp")
+
+
+def _decrypt_smtp_password(settings_row) -> str | None:
+    vault = _get_vault_smtp_secrets()
+
+    if vault and vault.get("password"):
+        return vault["password"]
+
+    if settings_row.smtp_password_encrypted:
+        return decrypt(
+            settings_row.smtp_password_encrypted,
+            settings.ENCRYPTION_KEY,
+            settings.ENCRYPTION_KEY_PREVIOUS or None,
+        )
+
+    return None
+
+
+def _decrypt_graph_client_secret(settings_row) -> str | None:
+    vault = _get_vault_smtp_secrets()
+
+    if vault and vault.get("graph_client_secret"):
+        return vault["graph_client_secret"]
+
+    if settings_row.graph_client_secret_encrypted:
+        return decrypt(
+            settings_row.graph_client_secret_encrypted,
+            settings.ENCRYPTION_KEY,
+            settings.ENCRYPTION_KEY_PREVIOUS or None,
+        )
+
+    return None
+
+
 # Sends an email, preferring Graph API over SMTP when configured
 async def send_email(
     db: AsyncSession,
@@ -36,7 +73,9 @@ async def send_email(
         logger.warning("Cannot send email: settings not configured")
         return False
 
-    if settings_row.graph_tenant_id and settings_row.graph_client_id and settings_row.graph_client_secret_encrypted:
+    has_graph_secret = settings_row.graph_client_secret_encrypted or (_get_vault_smtp_secrets() or {}).get("graph_client_secret")
+
+    if settings_row.graph_tenant_id and settings_row.graph_client_id and has_graph_secret:
         return await _send_via_graph(db, settings_row, subject, body, html_body)
 
     if settings_row.smtp_host:
@@ -57,11 +96,11 @@ async def _send_via_graph(
     logger.info("Sending email via Graph API: %s", subject, extra={"event_type": "email"})
 
     try:
-        client_secret = decrypt(
-            settings_row.graph_client_secret_encrypted,
-            settings.ENCRYPTION_KEY,
-            settings.ENCRYPTION_KEY_PREVIOUS or None,
-        )
+        client_secret = _decrypt_graph_client_secret(settings_row)
+
+        if not client_secret:
+            logger.warning("Graph API email failed: no client secret available")
+            return False
 
         token = await asyncio.to_thread(
             _acquire_graph_token,
@@ -160,14 +199,7 @@ async def _send_via_smtp(
     logger.info("Sending email via SMTP: %s", subject, extra={"event_type": "email"})
 
     try:
-        smtp_password = None
-
-        if settings_row.smtp_password_encrypted:
-            smtp_password = decrypt(
-                settings_row.smtp_password_encrypted,
-                settings.ENCRYPTION_KEY,
-                settings.ENCRYPTION_KEY_PREVIOUS or None,
-            )
+        smtp_password = _decrypt_smtp_password(settings_row)
 
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
@@ -208,17 +240,16 @@ async def test_graph_connection(db: AsyncSession) -> dict:
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
-    if settings_row is None or not settings_row.graph_client_secret_encrypted:
+    if settings_row is None or not settings_row.graph_tenant_id or not settings_row.graph_client_id:
         return {"success": False, "message": "Graph API not configured"}
 
     logger.info("Testing Graph API connection for tenant: %s", settings_row.graph_tenant_id)
 
     try:
-        client_secret = decrypt(
-            settings_row.graph_client_secret_encrypted,
-            settings.ENCRYPTION_KEY,
-            settings.ENCRYPTION_KEY_PREVIOUS or None,
-        )
+        client_secret = _decrypt_graph_client_secret(settings_row)
+
+        if not client_secret:
+            return {"success": False, "message": "Graph API client secret not available"}
 
         token = await asyncio.to_thread(
             _acquire_graph_token,
@@ -287,14 +318,7 @@ async def test_smtp_connection(db: AsyncSession) -> dict:
     logger.info("Testing SMTP connection: %s:%d", settings_row.smtp_host, settings_row.smtp_port)
 
     try:
-        smtp_password = None
-
-        if settings_row.smtp_password_encrypted:
-            smtp_password = decrypt(
-                settings_row.smtp_password_encrypted,
-                settings.ENCRYPTION_KEY,
-                settings.ENCRYPTION_KEY_PREVIOUS or None,
-            )
+        smtp_password = _decrypt_smtp_password(settings_row)
 
         if settings_row.smtp_use_tls:
             server = smtplib.SMTP(settings_row.smtp_host, settings_row.smtp_port, timeout=10)

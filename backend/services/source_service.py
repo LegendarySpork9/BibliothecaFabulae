@@ -275,6 +275,10 @@ async def update_source_auth(
     await db.flush()
     await db.refresh(source)
 
+    if source.site_key == "ao3":
+        from backend.services.scanner_config_service import sync_ao3_credentials_to_scanner
+        await sync_ao3_credentials_to_scanner(db)
+
     return _source_to_dict(source)
 
 
@@ -321,7 +325,16 @@ async def validate_source_auth(db: AsyncSession, source_id: int) -> dict:
 
         return result
 
-    if source.auth_data_encrypted is None:
+    auth_data = _get_vault_source_auth(source.site_key)
+
+    if auth_data is None and source.auth_data_encrypted:
+        auth_data = decrypt(
+            source.auth_data_encrypted,
+            app_settings.ENCRYPTION_KEY,
+            app_settings.ENCRYPTION_KEY_PREVIOUS or None,
+        )
+
+    if auth_data is None:
         source.auth_status = "expired"
 
         from backend.core.utils import utcnow
@@ -335,12 +348,6 @@ async def validate_source_auth(db: AsyncSession, source_id: int) -> dict:
         result["validation_message"] = "No credentials saved — click Auth to enter your username and password"
 
         return result
-
-    auth_data = decrypt(
-        source.auth_data_encrypted,
-        app_settings.ENCRYPTION_KEY,
-        app_settings.ENCRYPTION_KEY_PREVIOUS or None,
-    )
 
     check = await _check_site_credentials(source.site_key, source.auth_type, auth_data)
 
@@ -603,13 +610,18 @@ async def get_source_config_data(db: AsyncSession, source_id: int) -> str | None
     )
 
 
-# Decrypts and returns auth data for internal use only
+# Returns decrypted auth data for a source, checking Vault first then DB
 async def get_source_auth_data(db: AsyncSession, source_id: int) -> str | None:
     result = await db.execute(select(Source).where(Source.id == source_id))
     source = result.scalar_one_or_none()
 
     if source is None:
         raise ValueError("Source not found")
+
+    vault_data = _get_vault_source_auth(source.site_key)
+
+    if vault_data is not None:
+        return vault_data
 
     if source.auth_data_encrypted is None:
         return None
@@ -619,3 +631,44 @@ async def get_source_auth_data(db: AsyncSession, source_id: int) -> str | None:
         app_settings.ENCRYPTION_KEY,
         app_settings.ENCRYPTION_KEY_PREVIOUS or None,
     )
+
+
+# Returns decrypted auth data for a source by site key, checking Vault first then DB
+async def get_source_credentials(db: AsyncSession, site_key: str) -> str | None:
+    vault_data = _get_vault_source_auth(site_key)
+
+    if vault_data is not None:
+        return vault_data
+
+    result = await db.execute(
+        select(Source).where(Source.site_key == site_key, Source.is_enabled == True)  # noqa: E712
+    )
+    source = result.scalar_one_or_none()
+
+    if source is None or source.auth_data_encrypted is None:
+        return None
+
+    return decrypt(
+        source.auth_data_encrypted,
+        app_settings.ENCRYPTION_KEY,
+        app_settings.ENCRYPTION_KEY_PREVIOUS or None,
+    )
+
+
+def _get_vault_source_auth(site_key: str) -> str | None:
+    from backend.core.vault import get_vault_secrets
+
+    secrets = get_vault_secrets("bibliotheca-fabulae/sources")
+
+    if not secrets:
+        return None
+
+    site_data = secrets.get(site_key)
+
+    if site_data is None:
+        return None
+
+    if isinstance(site_data, dict):
+        return json.dumps(site_data)
+
+    return site_data

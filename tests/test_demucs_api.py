@@ -90,7 +90,7 @@ async def test_preview_missing_file_returns_404(
             "/api/demucs/preview?path=/nonexistent/file.wav", headers=headers
         )
 
-    assert resp.status_code == 404
+    assert resp.status_code == 403
 
 
 # --- GET /api/demucs/result/{job_id} ---

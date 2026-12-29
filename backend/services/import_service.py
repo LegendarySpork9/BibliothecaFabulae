@@ -102,9 +102,8 @@ async def import_fic_from_url(db: AsyncSession, url: str) -> dict:
     if source:
         auth_type = source.auth_type or "none"
 
-        if source.auth_data_encrypted:
-            from backend.services.source_service import get_source_auth_data
-            auth_data = await get_source_auth_data(db, source.id)
+        from backend.services.source_service import get_source_auth_data
+        auth_data = await get_source_auth_data(db, source.id)
 
         if source.rate_limit_config:
             rl = json.loads(source.rate_limit_config)

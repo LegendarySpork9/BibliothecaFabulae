@@ -86,7 +86,7 @@ def _convert_to_wav(src_path: str) -> str | None:
             return wav_path
         
     except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
+        logger.warning("WAV conversion failed for %s", src_path, exc_info=True)
 
     return None
 

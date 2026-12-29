@@ -30,3 +30,4 @@ UnityPy>=1.10.0
 bethesda-structs>=0.1.0
 repak>=0.2.0
 setuptools<70
+hunter-vault @ git+https://github.com/LegendarySpork9/VaultLibraries.git#subdirectory=hunter-vault-python

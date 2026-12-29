@@ -11,7 +11,7 @@ from backend.services.gpu_service import (
     check_gpu_health,
     get_gpu_config,
     get_gpu_queue_list,
-    get_gpu_queue_status,
+    _get_gpu_queue_status,
     get_pending_gpu_jobs,
     is_character_voice_enabled,
     is_gpu_available,
@@ -391,7 +391,7 @@ async def test_get_gpu_queue_status_existing(db_session: AsyncSession):
         voice_profiles_needed=[1, 2],
     )
 
-    status = await get_gpu_queue_status(db_session, queue_id)
+    status = await _get_gpu_queue_status(db_session, queue_id)
 
     assert status is not None
     assert status["id"] == queue_id
@@ -402,7 +402,7 @@ async def test_get_gpu_queue_status_existing(db_session: AsyncSession):
 
 @pytest.mark.asyncio
 async def test_get_gpu_queue_status_missing(db_session: AsyncSession):
-    status = await get_gpu_queue_status(db_session, 99999)
+    status = await _get_gpu_queue_status(db_session, 99999)
 
     assert status is None
 

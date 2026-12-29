@@ -613,14 +613,22 @@ async def get_fics(
     total_result = await db.execute(count_query)
     total = total_result.scalar()
 
+    fic_ids = [fic.id for fic in fics]
+    author_map: dict[int, list] = {fid: [] for fid in fic_ids}
+
+    if fic_ids:
+        author_rows = await db.execute(
+            select(Author, fic_authors.c.fic_id)
+            .join(fic_authors)
+            .where(fic_authors.c.fic_id.in_(fic_ids))
+        )
+
+        for author, fid in author_rows:
+            author_map[fid].append({"id": author.id, "name": author.name})
+
     items = []
 
     for fic in fics:
-        author_result = await db.execute(
-            select(Author).join(fic_authors).where(fic_authors.c.fic_id == fic.id)
-        )
-        authors = author_result.scalars().all()
-
         items.append({
             "id": fic.id,
             "source_site": fic.source_site,
@@ -635,7 +643,7 @@ async def get_fics(
             "is_source_available": fic.is_source_available,
             "import_method": fic.import_method,
             "date_archived": fic.date_archived.isoformat() if fic.date_archived else None,
-            "authors": [{"id": a.id, "name": a.name} for a in authors],
+            "authors": author_map.get(fic.id, []),
         })
 
     return {"items": items, "total": total}
@@ -764,7 +772,7 @@ async def toggle_favourite(db: AsyncSession, fic_id: int) -> dict:
 
 
 # Returns the validated EPUB path for a fic
-async def get_epub_path(db: AsyncSession, fic_id: int) -> str:
+async def get_epub_path(db: AsyncSession, fic_id: int) -> tuple[str, str]:
     result = await db.execute(select(Fic).where(Fic.id == fic_id))
     fic = result.scalar_one_or_none()
 
@@ -774,7 +782,7 @@ async def get_epub_path(db: AsyncSession, fic_id: int) -> str:
     if not fic.epub_path or not os.path.exists(fic.epub_path):
         raise ValueError("EPUB file not available")
 
-    return fic.epub_path
+    return fic.epub_path, fic.title or ""
 
 
 # Deletes a fic and all associated files
@@ -809,29 +817,31 @@ async def search_fic_content(
     results = await fts_service.search(db, query, limit=limit, offset=offset)
     total = await fts_service.search_count(db, query)
 
+    if not results:
+        return {"items": [], "total": total}
+
+    chapter_ids = [hit["chapter_id"] for hit in results]
+
+    meta_rows = await db.execute(
+        select(Fic.id, Fic.title, Fic.source_site, Chapter.id, Chapter.chapter_number, Chapter.title)
+        .join(Chapter, Chapter.fic_id == Fic.id)
+        .where(Chapter.id.in_(chapter_ids))
+    )
+    meta_map = {row[3]: row for row in meta_rows}
+
     enriched = []
 
     for hit in results:
-        fic_result = await db.execute(
-            select(Fic.id, Fic.title, Fic.source_site).where(Fic.id == hit["fic_id"])
-        )
-        fic_row = fic_result.one_or_none()
+        row = meta_map.get(hit["chapter_id"])
 
-        chapter_result = await db.execute(
-            select(Chapter.chapter_number, Chapter.title).where(
-                Chapter.id == hit["chapter_id"]
-            )
-        )
-        chapter_row = chapter_result.one_or_none()
-
-        if fic_row:
+        if row:
             enriched.append({
-                "fic_id": fic_row[0],
-                "fic_title": fic_row[1],
-                "source_site": fic_row[2],
+                "fic_id": row[0],
+                "fic_title": row[1],
+                "source_site": row[2],
                 "chapter_id": hit["chapter_id"],
-                "chapter_number": chapter_row[0] if chapter_row else None,
-                "chapter_title": chapter_row[1] if chapter_row else None,
+                "chapter_number": row[4],
+                "chapter_title": row[5],
                 "snippet": hit["snippet"],
             })
 

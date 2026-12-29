@@ -593,32 +593,3 @@ async def get_character_voice_assignments(
         }
         for row in result.all()
     ]
-
-
-# Returns the voice profile assigned to a specific character
-async def get_voice_assignment_for_character(
-    db: AsyncSession,
-    character_id: int,
-) -> dict | None:
-    result = await db.execute(
-        select(
-            CharacterVoiceAssignment.character_id,
-            CharacterVoiceAssignment.voice_profile_id,
-            VoiceProfile.name.label("voice_profile_name"),
-        )
-        .join(
-            VoiceProfile,
-            VoiceProfile.id == CharacterVoiceAssignment.voice_profile_id,
-        )
-        .where(CharacterVoiceAssignment.character_id == character_id)
-    )
-    row = result.one_or_none()
-
-    if row is None:
-        return None
-
-    return {
-        "character_id": row.character_id,
-        "voice_profile_id": row.voice_profile_id,
-        "voice_profile_name": row.voice_profile_name,
-    }

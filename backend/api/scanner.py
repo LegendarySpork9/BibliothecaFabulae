@@ -72,6 +72,9 @@ async def update_config(
     from backend.core.scheduler import ensure_scanner_poll_job
     ensure_scanner_poll_job()
 
+    from backend.services.scanner_config_service import sync_ao3_credentials_to_scanner
+    await sync_ao3_credentials_to_scanner(db)
+
     from backend.services.scanner_config_service import get_scanner_config
 
     return await get_scanner_config(db)

@@ -84,7 +84,7 @@ async def start_audio_generation(
         else:
             return {"status": "cached", "cache_id": cached.id}
 
-    existing = await get_audio_job_for_chapter(db, chapter_id, audio_type)
+    existing = await _get_audio_job_for_chapter(db, chapter_id, audio_type)
 
     if existing and existing["status"] in ("queued", "generating"):
         return {"job_id": existing["id"], "status": existing["status"]}
@@ -430,7 +430,7 @@ async def get_audio_job_status(db: AsyncSession, job_id: int) -> dict | None:
 
 
 # Finds the most recent audio job for a chapter and audio type
-async def get_audio_job_for_chapter(
+async def _get_audio_job_for_chapter(
     db: AsyncSession,
     chapter_id: int,
     audio_type: str = "basic",
@@ -562,7 +562,7 @@ async def delete_fic_audio(db: AsyncSession, fic_id: int, audio_type: str | None
 
 
 # Returns the audio storage configuration as a dictionary
-async def get_audio_storage_config(db: AsyncSession) -> dict:
+async def _get_audio_storage_config(db: AsyncSession) -> dict:
     config = await _get_audio_config(db)
 
     return {

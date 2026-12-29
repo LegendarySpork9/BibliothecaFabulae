@@ -34,26 +34,14 @@ async def _ensure_scanner_ao3_session() -> bool:
         return False
 
     from backend.core.database import async_session
-    from backend.models.source import Source
+    from backend.services.source_service import get_source_credentials
 
     async with async_session() as db:
-        result = await db.execute(
-            select(Source).where(Source.site_key == "ao3", Source.is_enabled == True)  # noqa: E712
-        )
-        source = result.scalar_one_or_none()
+        auth_data = await get_source_credentials(db, "ao3")
 
-    if source is None or not source.auth_data_encrypted:
-        logger.debug("Scanner AO3 auth skipped: no AO3 source configured")
+    if not auth_data:
+        logger.debug("Scanner AO3 auth skipped: no AO3 credentials available")
         return False
-
-    from backend.core.encryption import decrypt
-    from backend.core.config import settings as encryption_settings
-
-    auth_data = decrypt(
-        source.auth_data_encrypted,
-        encryption_settings.ENCRYPTION_KEY,
-        encryption_settings.ENCRYPTION_KEY_PREVIOUS or None,
-    )
 
     try:
         creds = json.loads(auth_data)
@@ -397,7 +385,12 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                 if discovery is None:
                     continue
 
-                if metadata:
+                if metadata and metadata.get("_not_found"):
+                    discovery.enrichment_status = "not_found"
+                    discovery.enrichment_error = None
+                    logger.info("Enriching %d/%d: work no longer exists for %s/%s", idx, total, source_site, source_id)
+
+                elif metadata:
                     discovery.title = metadata.get("title")
                     discovery.authors_json = json.dumps(metadata.get("authors", []))
                     discovery.summary = metadata.get("summary")
@@ -504,6 +497,11 @@ async def _enrich_ao3(work_id: str) -> dict | None:
                 data = resp.json()
 
                 if data.get("status") == "ok":
+                    status_code = data["solution"].get("status", 200)
+
+                    if status_code == 404:
+                        return {"_not_found": True}
+
                     html = data["solution"]["response"]
 
         except Exception as e:
@@ -517,6 +515,9 @@ async def _enrich_ao3(work_id: str) -> dict | None:
                 if resp.status_code == 200:
                     html = resp.text
 
+                elif resp.status_code == 404:
+                    return {"_not_found": True}
+
                 else:
                     logger.warning("AO3 direct fetch returned %d for work %s", resp.status_code, work_id)
                     return None
@@ -527,6 +528,19 @@ async def _enrich_ao3(work_id: str) -> dict | None:
 
     try:
         soup = BeautifulSoup(html, "html.parser")
+
+        error_heading = soup.select_one("h2.heading")
+
+        if error_heading and "error 404" in error_heading.get_text().lower():
+            return {"_not_found": True}
+
+        deleted_notice = soup.select_one(".flash.error")
+
+        if deleted_notice:
+            notice_text = deleted_notice.get_text().lower()
+            
+            if "deleted" in notice_text or "not found" in notice_text:
+                return {"_not_found": True}
 
         restricted_notice = soup.select_one("#signin, .flash.error")
 
@@ -618,6 +632,9 @@ async def _enrich_fimfiction(work_id: str) -> dict | None:
                 headers={"Accept": "application/json"},
             )
 
+            if resp.status_code == 404:
+                return {"_not_found": True}
+
             if resp.status_code != 200:
                 return None
 
@@ -677,6 +694,9 @@ async def _enrich_xenforo(site: str, work_id: str, source_url: str) -> dict | No
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.get(f"{source_url}")
 
+            if resp.status_code == 404:
+                return {"_not_found": True}
+
             if resp.status_code != 200:
                 return None
 
@@ -729,6 +749,9 @@ async def _enrich_wattpad(work_id: str) -> dict | None:
             resp = await client.get(
                 f"https://www.wattpad.com/api/v3/stories/{work_id}",
             )
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -793,6 +816,9 @@ async def _enrich_quotev(work_id: str, source_url: str) -> dict | None:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         }) as client:
             resp = await client.get(source_url)
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -880,6 +906,11 @@ async def _enrich_ffnet(work_id: str, source_url: str) -> dict | None:
             if data.get("status") != "ok":
                 return None
 
+            status_code = data["solution"].get("status", 200)
+
+            if status_code == 404:
+                return {"_not_found": True}
+
             html = data["solution"]["response"]
             soup = BeautifulSoup(html, "html.parser")
 
@@ -959,6 +990,9 @@ async def get_discoveries(
 ) -> dict:
     query = select(ScannerDiscovery)
     count_query = select(func.count(ScannerDiscovery.id))
+
+    query = query.where(ScannerDiscovery.enrichment_status != "not_found")
+    count_query = count_query.where(ScannerDiscovery.enrichment_status != "not_found")
 
     if not show_archived:
         query = query.where(ScannerDiscovery.is_archived == False)  # noqa: E712
@@ -1107,8 +1141,9 @@ async def get_discovery_stats(db: AsyncSession) -> list[dict]:
         "SUM(CASE WHEN enrichment_status = 'pending' THEN 1 ELSE 0 END) as pending, "
         "SUM(CASE WHEN is_archived = 1 THEN 1 ELSE 0 END) as archived, "
         "SUM(CASE WHEN is_dismissed = 1 THEN 1 ELSE 0 END) as dismissed, "
-        "SUM(CASE WHEN is_archived = 0 AND is_dismissed = 0 THEN 1 ELSE 0 END) as new "
-        "FROM scanner_discoveries GROUP BY scanner_tag ORDER BY scanner_tag"
+        "SUM(CASE WHEN is_archived = 0 AND is_dismissed = 0 AND enrichment_status != 'not_found' THEN 1 ELSE 0 END) as new "
+        "FROM scanner_discoveries WHERE enrichment_status != 'not_found' "
+        "GROUP BY scanner_tag ORDER BY scanner_tag"
     ))
 
     return [

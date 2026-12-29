@@ -57,7 +57,7 @@ export function DiscoveryFeedPage() {
     },
   });
 
-  const { data: config } = useQuery({
+  const { data: config, isLoading: configLoading } = useQuery({
     queryKey: ["scanner", "config"],
     queryFn: getScannerConfig,
   });
@@ -232,7 +232,7 @@ export function DiscoveryFeedPage() {
         </button>
       </div>
 
-      {!config?.config_path && (
+      {!configLoading && !config?.config_path && (
         <div className="mb-4 flex items-start gap-2 rounded-lg bg-amber-50 p-4 dark:bg-amber-900/20">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
           <div>
@@ -253,7 +253,7 @@ export function DiscoveryFeedPage() {
         </div>
       )}
 
-      {config?.config_path && !config.config_exists && (
+      {!configLoading && config?.config_path && !config.config_exists && (
         <div className="mb-4 flex items-start gap-2 rounded-lg bg-red-50 p-4 dark:bg-red-900/20">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-red-500" />
           <div>

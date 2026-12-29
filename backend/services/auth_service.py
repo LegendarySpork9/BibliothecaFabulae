@@ -199,7 +199,7 @@ async def verify_totp_and_issue_tokens(
 # Rotates a refresh token and issues a new access token
 async def refresh_tokens(
     db: AsyncSession, refresh_token_raw: str, current_ua: str | None = None
-) -> tuple[bool, str | None, str | None]:
+):
     token_hash = _hash_token(refresh_token_raw)
 
     result = await db.execute(
@@ -212,7 +212,7 @@ async def refresh_tokens(
             await db.delete(token_row)
             await db.flush()
 
-        return False, None, None, False
+        return False, None, None, False, None
 
     if current_ua and token_row.device_name:
         parsed_ua = _parse_user_agent(current_ua)
@@ -226,11 +226,12 @@ async def refresh_tokens(
             await db.delete(token_row)
             await db.flush()
 
-            return False, None, None, False
+            return False, None, None, False, None
 
     user_id = token_row.user_id
     remember_device = token_row.remember_device
     device_name = token_row.device_name
+    original_expires_at = token_row.expires_at
 
     await db.delete(token_row)
     await db.flush()
@@ -240,31 +241,18 @@ async def refresh_tokens(
     new_refresh_raw = uuid.uuid4().hex + uuid.uuid4().hex
     new_hash = _hash_token(new_refresh_raw)
 
-    remember_days = 7
-    settings_result = await db.execute(select(Settings).where(Settings.id == 1))
-    settings_row = settings_result.scalar_one_or_none()
-
-    if settings_row and settings_row.remember_device_days:
-        remember_days = settings_row.remember_device_days
-
-    if remember_device:
-        expires_at = utcnow() + timedelta(days=remember_days)
-
-    else:
-        expires_at = utcnow() + timedelta(hours=24)
-
     new_token = RefreshToken(
         user_id=user_id,
         token_hash=new_hash,
         device_name=device_name,
         remember_device=remember_device,
-        expires_at=expires_at,
+        expires_at=original_expires_at,
         last_used_at=utcnow(),
     )
     db.add(new_token)
     await db.flush()
 
-    return True, access_token, new_refresh_raw, remember_device
+    return True, access_token, new_refresh_raw, remember_device, original_expires_at
 
 
 # Revokes a single refresh token by its raw value

@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     EDGE_TTS_DEFAULT_MALE_VOICE: str = "en-US-GuyNeural"
     EDGE_TTS_DEFAULT_FEMALE_VOICE: str = "en-US-JennyNeural"
     AUDIO_GENERATION_TIMEOUT: int = 300
+    VAULT_ADDR: str = ""
+    VAULT_ROLE_ID: str = ""
+    VAULT_CA_CERT: str = ""
 
     model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
 

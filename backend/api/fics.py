@@ -115,6 +115,7 @@ async def import_fic(
 
                 except Exception:
                     await session.rollback()
+                    logging.getLogger(__name__).warning("Failed to update job status to 'Fetching metadata' for %s", body.url, exc_info=True)
 
             async with async_session() as session:
                 try:
@@ -153,6 +154,7 @@ async def import_fic(
 
                 except Exception:
                     await session.rollback()
+                    logging.getLogger(__name__).warning("Failed to update job status to 'Downloading' for %s", body.url, exc_info=True)
 
             async with async_session() as session:
                 try:
@@ -193,6 +195,7 @@ async def import_fic(
 
                         except Exception:
                             await err_session.rollback()
+                            logging.getLogger(__name__).error("Failed to record import failure for %s", body.url, exc_info=True)
 
     background_tasks.add_task(_run_import)
 
@@ -531,7 +534,7 @@ async def download_epub(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        path = await get_epub_path(db, fic_id)
+        path, title = await get_epub_path(db, fic_id)
 
     except ValueError as e:
         raise HTTPException(
@@ -541,11 +544,8 @@ async def download_epub(
 
     import os
     import re
-    from backend.models.fic import Fic
 
-    fic_result = await db.execute(select(Fic.title).where(Fic.id == fic_id))
-    fic_title = fic_result.scalar()
-    safe_title = re.sub(r'[^\w\s\-]', '', fic_title or '').strip()[:100] if fic_title else ''
+    safe_title = re.sub(r'[^\w\s\-]', '', title).strip()[:100] if title else ''
     filename = f"{safe_title}.epub" if safe_title else os.path.basename(path)
 
     return FileResponse(

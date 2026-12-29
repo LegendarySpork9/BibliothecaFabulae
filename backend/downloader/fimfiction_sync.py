@@ -157,7 +157,7 @@ async def _sync_via_fanficfare_list(
         from backend.services.source_service import get_source_config_data
         config_data = await get_source_config_data(db, source_id)
 
-    if source.auth_data_encrypted and source.auth_type == "cookies":
+    if source.auth_type == "cookies":
         auth_cookies = await get_source_auth_data(db, source_id)
 
     if config_data:
