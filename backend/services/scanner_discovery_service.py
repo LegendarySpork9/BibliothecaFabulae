@@ -34,26 +34,14 @@ async def _ensure_scanner_ao3_session() -> bool:
         return False
 
     from backend.core.database import async_session
-    from backend.models.source import Source
+    from backend.services.source_service import get_source_credentials
 
     async with async_session() as db:
-        result = await db.execute(
-            select(Source).where(Source.site_key == "ao3", Source.is_enabled == True)  # noqa: E712
-        )
-        source = result.scalar_one_or_none()
+        auth_data = await get_source_credentials(db, "ao3")
 
-    if source is None or not source.auth_data_encrypted:
-        logger.debug("Scanner AO3 auth skipped: no AO3 source configured")
+    if not auth_data:
+        logger.debug("Scanner AO3 auth skipped: no AO3 credentials available")
         return False
-
-    from backend.core.encryption import decrypt
-    from backend.core.config import settings as encryption_settings
-
-    auth_data = decrypt(
-        source.auth_data_encrypted,
-        encryption_settings.ENCRYPTION_KEY,
-        encryption_settings.ENCRYPTION_KEY_PREVIOUS or None,
-    )
 
     try:
         creds = json.loads(auth_data)
@@ -89,7 +77,7 @@ async def _ensure_scanner_ao3_session() -> bool:
             })
 
             if create_resp.json().get("status") != "ok":
-                logger.error("Scanner AO3 auth: failed to create FlareSolverr session")
+                logger.error("Scanner AO3 auth: failed to create FlareSolverr session", extra={"event_type": "scanner", "source_site": "ao3"})
                 return False
 
             get_resp = await client.post(f"{app_settings.FLARESOLVERR_URL}/v1", json={
@@ -101,7 +89,7 @@ async def _ensure_scanner_ao3_session() -> bool:
             get_data = get_resp.json()
 
             if get_data.get("status") != "ok":
-                logger.error("Scanner AO3 auth: FlareSolverr GET login page failed")
+                logger.error("Scanner AO3 auth: FlareSolverr GET login page failed", extra={"event_type": "scanner", "source_site": "ao3"})
                 return False
 
             html = get_data["solution"]["response"]
@@ -114,7 +102,7 @@ async def _ensure_scanner_ao3_session() -> bool:
                 token_match = re.search(r'name="authenticity_token"[^>]*value="([^"]+)"', html)
 
             if not token_match:
-                logger.error("Scanner AO3 auth: could not find CSRF token")
+                logger.error("Scanner AO3 auth: could not find CSRF token", extra={"event_type": "scanner", "source_site": "ao3"})
                 return False
 
             token = token_match.group(1)
@@ -138,26 +126,17 @@ async def _ensure_scanner_ao3_session() -> bool:
             })
 
             if inject_resp.json().get("status") != "ok":
-                logger.error("Scanner AO3 auth: failed to inject cookies")
+                logger.error("Scanner AO3 auth: failed to inject cookies", extra={"event_type": "scanner", "source_site": "ao3"})
                 return False
 
             _scanner_ao3_authenticated = True
-            logger.info("Scanner AO3 auth: session authenticated successfully")
+            logger.info("Scanner AO3 auth: session authenticated successfully", extra={"event_type": "scanner", "source_site": "ao3"})
             return True
 
     except Exception:
         logger.exception("Scanner AO3 auth failed")
         return False
 
-
-# Writes a system log entry without raising on failure
-async def _safe_log(db: AsyncSession, level: str, event_type: str, message: str, **kwargs) -> None:
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, level, event_type, message, **kwargs)
-
-    except Exception:
-        logger.warning("Failed to write system log: %s", message)
 
 SITE_URL_TEMPLATES = {
     "ao3": "https://archiveofourown.org/works/{work_id}",
@@ -178,18 +157,18 @@ def is_poll_running() -> bool:
 # Runs a full poll cycle: discovers new works then enriches pending ones
 async def run_poll_cycle(db: AsyncSession) -> tuple[int, int]:
     if _poll_lock.locked():
-        logger.info("Scanner poll skipped: another poll is already running")
+        logger.info("Scanner poll skipped: another poll is already running", extra={"event_type": "scanner"})
         return 0, 0
 
     async with _poll_lock:
         global _scanner_ao3_authenticated
         _scanner_ao3_authenticated = False
 
-        logger.info("Poll cycle started: polling for new works")
+        logger.info("Poll cycle started", extra={"event_type": "scanner"})
         new_count = await _poll_scanner_inner(db)
-        logger.info("Poll cycle: poll complete (%d new), starting enrichment", new_count)
+        logger.info("Poll cycle: poll complete, starting enrichment", extra={"event_type": "scanner", "details": json.dumps({"new_discoveries": new_count})})
         enriched = await _enrich_discoveries_inner(db)
-        logger.info("Poll cycle complete: %d new discoveries, %d enriched", new_count, enriched)
+        logger.info("Poll cycle complete", extra={"event_type": "scanner", "details": json.dumps({"new_discoveries": new_count, "enriched": enriched})})
         return new_count, enriched
 
 
@@ -200,7 +179,7 @@ async def poll_scanner_for_new_works(db: AsyncSession) -> int:
 
 # Reads the scanner database and creates discovery rows for unseen works
 async def _poll_scanner_inner(db: AsyncSession = None) -> int:
-    logger.info("Scanner poll started")
+    logger.info("Scanner poll started", extra={"event_type": "scanner"})
 
     from backend.core.database import async_session as _async_session
 
@@ -214,13 +193,13 @@ async def _poll_scanner_inner(db: AsyncSession = None) -> int:
     config = _read_config_file(config_path)
 
     if config is None:
-        logger.warning("Scanner poll skipped: config file unreadable at %s", config_path)
+        logger.warning("Scanner poll skipped: config file unreadable", extra={"event_type": "scanner", "details": json.dumps({"config_path": config_path})})
         return 0
 
     scanner_db_path, db_status = resolve_scanner_db_path(config_path, config)
 
     if scanner_db_path is None:
-        logger.warning("Scanner poll skipped: %s", db_status)
+        logger.warning("Scanner poll skipped: scanner database not found", extra={"event_type": "scanner", "details": json.dumps({"reason": db_status})})
         return 0
 
     try:
@@ -228,20 +207,20 @@ async def _poll_scanner_inner(db: AsyncSession = None) -> int:
         scanner_cursor = scanner_conn.cursor()
 
     except Exception as e:
-        logger.error("Scanner poll skipped: failed to open Scanner database at %s: %s", scanner_db_path, e)
+        logger.error("Scanner poll skipped: failed to open scanner database", extra={"event_type": "scanner", "details": json.dumps({"db_path": scanner_db_path, "error": str(e)})})
         return 0
 
     try:
         scanner_cursor.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='ScannerTag'")
 
         if scanner_cursor.fetchone() is None:
-            logger.warning("Scanner poll skipped: ScannerTag table not found in %s", scanner_db_path)
+            logger.warning("Scanner poll skipped: ScannerTag table not found", extra={"event_type": "scanner", "details": json.dumps({"db_path": scanner_db_path})})
             return 0
 
         scanner_cursor.execute("SELECT Id, Tag FROM ScannerTag ORDER BY Id")
         tags = scanner_cursor.fetchall()
 
-        logger.info("Scanner poll: found %d tags to check", len(tags))
+        logger.info("Scanner poll: found %d tags to check", len(tags), extra={"event_type": "scanner", "details": json.dumps({"tags_count": len(tags)})})
         total_new = 0
 
         from backend.core.database import async_session
@@ -274,7 +253,7 @@ async def _poll_scanner_inner(db: AsyncSession = None) -> int:
                 )
                 new_work_ids = [row[0] for row in scanner_cursor.fetchall()]
 
-                logger.info("Scanner poll: tag '%s' has %d new works (%d total, %d previously seen)", tag_key, len(new_work_ids), current_count, last_count)
+                logger.info("Scanner poll: new works found for tag '%s'", tag_key, extra={"event_type": "scanner", "details": json.dumps({"tag": tag_key, "new_works": len(new_work_ids), "total": current_count, "previously_seen": last_count})})
 
                 for work_id in new_work_ids:
                     existing = await tag_session.execute(
@@ -319,10 +298,10 @@ async def _poll_scanner_inner(db: AsyncSession = None) -> int:
         scanner_conn.close()
 
     if total_new:
-        logger.info("Scanner poll complete: found %d new discoveries across %d tags", total_new, len(tags))
+        logger.info("Scanner poll complete: %d new discoveries", total_new, extra={"event_type": "scanner", "details": json.dumps({"new_discoveries": total_new, "tags_checked": len(tags)})})
 
     else:
-        logger.info("Scanner poll complete: no new discoveries (checked %d tags)", len(tags))
+        logger.info("Scanner poll complete: no new discoveries", extra={"event_type": "scanner", "details": json.dumps({"tags_checked": len(tags)})})
 
     return total_new
 
@@ -344,7 +323,7 @@ async def enrich_pending_discoveries(db: AsyncSession) -> int:
 
 # Fetches metadata for all pending and failed discoveries from their source sites
 async def _enrich_discoveries_inner(db: AsyncSession) -> int:
-    logger.info("Enrichment started")
+    logger.info("Enrichment started", extra={"event_type": "enrichment"})
     result = await db.execute(
         select(
             ScannerDiscovery.id,
@@ -359,10 +338,10 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
     pending_items = result.all()
 
     if not pending_items:
-        logger.info("Enrichment complete: no pending discoveries")
+        logger.info("Enrichment complete: no pending discoveries", extra={"event_type": "enrichment"})
         return 0
 
-    logger.info("Enriching %d discoveries", len(pending_items))
+    logger.info("Enriching %d discoveries", len(pending_items), extra={"event_type": "enrichment", "details": json.dumps({"pending_count": len(pending_items)})})
     enriched = 0
     total = len(pending_items)
 
@@ -370,7 +349,7 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
         metadata = None
         error_msg = None
 
-        logger.info("Enriching %d/%d: fetching metadata for %s/%s", idx, total, source_site, source_id)
+        logger.info("Enriching discovery: fetching metadata", extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "source_id": source_id})})
 
         max_retries = 2
 
@@ -380,7 +359,7 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
 
                 if metadata is None:
                     error_msg = "No metadata returned"
-                    logger.warning("Enriching %d/%d: no metadata returned for %s/%s", idx, total, source_site, source_id)
+                    logger.warning("Enrichment returned no metadata", extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "source_id": source_id})})
 
                 break
 
@@ -388,11 +367,11 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                 error_msg = str(e)[:500]
 
                 if attempt < max_retries:
-                    logger.warning("Enriching %d/%d: attempt %d failed for %s/%s: %s — retrying", idx, total, attempt, source_site, source_id, e)
+                    logger.warning("Enrichment attempt failed, retrying", extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "attempt": attempt, "source_id": source_id, "error": str(e)})})
                     await asyncio.sleep(3)
 
                 else:
-                    logger.error("Enriching %d/%d: failed for %s/%s after %d attempts: %s", idx, total, source_site, source_id, max_retries, e)
+                    logger.error("Enrichment failed after all attempts", extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "source_id": source_id, "attempts": max_retries, "error": str(e)})})
 
         try:
             from backend.core.database import async_session
@@ -406,13 +385,19 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                 if discovery is None:
                     continue
 
-                if metadata:
+                if metadata and metadata.get("_not_found"):
+                    discovery.enrichment_status = "not_found"
+                    discovery.enrichment_error = None
+                    logger.info("Enrichment: work no longer exists", extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "source_id": source_id})})
+
+                elif metadata:
                     discovery.title = metadata.get("title")
                     discovery.authors_json = json.dumps(metadata.get("authors", []))
                     discovery.summary = metadata.get("summary")
                     discovery.word_count = metadata.get("word_count")
                     discovery.chapter_count = metadata.get("chapters")
                     discovery.is_complete = metadata.get("is_complete")
+                    discovery.completion_status = "complete" if metadata.get("is_complete") else "unknown"
                     discovery.rating = metadata.get("rating")
                     discovery.is_restricted = metadata.get("is_restricted", False)
 
@@ -425,7 +410,7 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                     discovery.enrichment_status = "enriched"
                     discovery.enrichment_error = None
                     enriched += 1
-                    logger.info("Enriching %d/%d: success for %s/%s — %s", idx, total, source_site, source_id, metadata.get("title", "untitled"))
+                    logger.info("Enrichment successful: %s", metadata.get("title", "untitled"), extra={"event_type": "enrichment", "source_site": source_site, "details": json.dumps({"index": f"{idx}/{total}", "source_id": source_id, "title": metadata.get("title", "untitled")})})
 
                 else:
                     discovery.enrichment_status = "failed"
@@ -434,7 +419,7 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                 await write_session.commit()
 
         except Exception as e:
-            logger.error("DB update failed for discovery %d: %s", disc_id, e)
+            logger.error("Enrichment DB update failed", extra={"event_type": "enrichment", "details": json.dumps({"discovery_id": disc_id, "error": str(e)})})
 
     if enriched:
         try:
@@ -452,9 +437,9 @@ async def _enrich_discoveries_inner(db: AsyncSession) -> int:
                 await notif_session.commit()
 
         except Exception:
-            logger.warning("Failed to create scanner notification")
+            logger.warning("Failed to create scanner notification", extra={"event_type": "scanner"})
 
-    logger.info("Enrichment complete: %d/%d discoveries enriched", enriched, total)
+    logger.info("Enrichment complete", extra={"event_type": "enrichment", "details": json.dumps({"enriched": enriched, "total": total})})
     return enriched
 
 
@@ -479,7 +464,7 @@ async def _fetch_work_metadata(site: str, work_id: str, source_url: str) -> dict
         return await _enrich_ffnet(work_id, source_url)
     
     else:
-        logger.warning("No enrichment handler for site: %s", site)
+        logger.warning("No enrichment handler for site", extra={"event_type": "enrichment", "source_site": site})
         return None
 
 
@@ -512,10 +497,15 @@ async def _enrich_ao3(work_id: str) -> dict | None:
                 data = resp.json()
 
                 if data.get("status") == "ok":
+                    status_code = data["solution"].get("status", 200)
+
+                    if status_code == 404:
+                        return {"_not_found": True}
+
                     html = data["solution"]["response"]
 
         except Exception as e:
-            logger.warning("AO3 FlareSolverr fetch failed for work %s: %s", work_id, e)
+            logger.warning("AO3 enrichment: FlareSolverr fetch failed", extra={"event_type": "enrichment", "source_site": "ao3", "details": json.dumps({"work_id": work_id, "error": str(e)})})
 
     if html is None:
         try:
@@ -525,16 +515,32 @@ async def _enrich_ao3(work_id: str) -> dict | None:
                 if resp.status_code == 200:
                     html = resp.text
 
+                elif resp.status_code == 404:
+                    return {"_not_found": True}
+
                 else:
-                    logger.warning("AO3 direct fetch returned %d for work %s", resp.status_code, work_id)
+                    logger.warning("AO3 enrichment: unexpected HTTP status", extra={"event_type": "enrichment", "source_site": "ao3", "details": json.dumps({"work_id": work_id, "status_code": resp.status_code})})
                     return None
                 
         except Exception as e:
-            logger.warning("AO3 enrichment failed for work %s: %s", work_id, e)
+            logger.warning("AO3 enrichment: direct fetch failed", extra={"event_type": "enrichment", "source_site": "ao3", "details": json.dumps({"work_id": work_id, "error": str(e)})})
             return None
 
     try:
         soup = BeautifulSoup(html, "html.parser")
+
+        error_heading = soup.select_one("h2.heading")
+
+        if error_heading and "error 404" in error_heading.get_text().lower():
+            return {"_not_found": True}
+
+        deleted_notice = soup.select_one(".flash.error")
+
+        if deleted_notice:
+            notice_text = deleted_notice.get_text().lower()
+            
+            if "deleted" in notice_text or "not found" in notice_text:
+                return {"_not_found": True}
 
         restricted_notice = soup.select_one("#signin, .flash.error")
 
@@ -611,7 +617,7 @@ async def _enrich_ao3(work_id: str) -> dict | None:
         }
 
     except Exception as e:
-        logger.warning("AO3 enrichment parse failed for work %s: %s", work_id, e)
+        logger.warning("AO3 enrichment: HTML parse failed", extra={"event_type": "enrichment", "source_site": "ao3", "details": json.dumps({"work_id": work_id, "error": str(e)})})
         return None
 
 
@@ -625,6 +631,9 @@ async def _enrich_fimfiction(work_id: str) -> dict | None:
                 f"https://www.fimfiction.net/api/v2/stories/{work_id}",
                 headers={"Accept": "application/json"},
             )
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -663,7 +672,7 @@ async def _enrich_fimfiction(work_id: str) -> dict | None:
             }
 
     except Exception as e:
-        logger.warning("Fimfiction enrichment failed for story %s: %s", work_id, e)
+        logger.warning("Fimfiction enrichment failed", extra={"event_type": "enrichment", "source_site": "fimfiction", "details": json.dumps({"work_id": work_id, "error": str(e)})})
         return None
 
 
@@ -684,6 +693,9 @@ async def _enrich_xenforo(site: str, work_id: str, source_url: str) -> dict | No
     try:
         async with httpx.AsyncClient(timeout=30) as client:
             resp = await client.get(f"{source_url}")
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -724,7 +736,7 @@ async def _enrich_xenforo(site: str, work_id: str, source_url: str) -> dict | No
             }
 
     except Exception as e:
-        logger.warning("XenForo enrichment failed for thread %s: %s", work_id, e)
+        logger.warning("XenForo enrichment failed", extra={"event_type": "enrichment", "source_site": site, "details": json.dumps({"work_id": work_id, "error": str(e)})})
         return None
 
 
@@ -737,6 +749,9 @@ async def _enrich_wattpad(work_id: str) -> dict | None:
             resp = await client.get(
                 f"https://www.wattpad.com/api/v3/stories/{work_id}",
             )
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -785,7 +800,7 @@ async def _enrich_wattpad(work_id: str) -> dict | None:
             }
 
     except Exception as e:
-        logger.warning("Wattpad enrichment failed for story %s: %s", work_id, e)
+        logger.warning("Wattpad enrichment failed", extra={"event_type": "enrichment", "source_site": "wattpad", "details": json.dumps({"work_id": work_id, "error": str(e)})})
         return None
 
 
@@ -801,6 +816,9 @@ async def _enrich_quotev(work_id: str, source_url: str) -> dict | None:
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
         }) as client:
             resp = await client.get(source_url)
+
+            if resp.status_code == 404:
+                return {"_not_found": True}
 
             if resp.status_code != 200:
                 return None
@@ -853,7 +871,7 @@ async def _enrich_quotev(work_id: str, source_url: str) -> dict | None:
             }
 
     except Exception as e:
-        logger.warning("Quotev enrichment failed for story %s: %s", work_id, e)
+        logger.warning("Quotev enrichment failed", extra={"event_type": "enrichment", "source_site": "quotev", "details": json.dumps({"work_id": work_id, "error": str(e)})})
         return None
 
 
@@ -887,6 +905,11 @@ async def _enrich_ffnet(work_id: str, source_url: str) -> dict | None:
 
             if data.get("status") != "ok":
                 return None
+
+            status_code = data["solution"].get("status", 200)
+
+            if status_code == 404:
+                return {"_not_found": True}
 
             html = data["solution"]["response"]
             soup = BeautifulSoup(html, "html.parser")
@@ -950,7 +973,7 @@ async def _enrich_ffnet(work_id: str, source_url: str) -> dict | None:
             }
 
         except Exception as e:
-            logger.warning("FFNet enrichment failed for story %s: %s", work_id, e)
+            logger.warning("FFNet enrichment failed", extra={"event_type": "enrichment", "source_site": "ffnet", "details": json.dumps({"work_id": work_id, "error": str(e)})})
             return None
 
     return await asyncio.to_thread(_fetch)
@@ -967,6 +990,9 @@ async def get_discoveries(
 ) -> dict:
     query = select(ScannerDiscovery)
     count_query = select(func.count(ScannerDiscovery.id))
+
+    query = query.where(ScannerDiscovery.enrichment_status != "not_found")
+    count_query = count_query.where(ScannerDiscovery.enrichment_status != "not_found")
 
     if not show_archived:
         query = query.where(ScannerDiscovery.is_archived == False)  # noqa: E712
@@ -1003,6 +1029,7 @@ async def get_discoveries(
             "word_count": d.word_count,
             "chapter_count": d.chapter_count,
             "is_complete": d.is_complete,
+            "completion_status": d.completion_status,
             "rating": d.rating,
             "is_restricted": d.is_restricted,
             "date_posted": d.date_posted.isoformat() if d.date_posted else None,
@@ -1030,7 +1057,7 @@ async def archive_discovery(db: AsyncSession, discovery_id: int) -> dict:
     if discovery.is_archived:
         raise ValueError("Discovery already archived")
 
-    logger.info("Archiving discovery %d (%s/%s) from %s", discovery_id, discovery.source_site, discovery.source_id, discovery.source_url)
+    logger.info("Archiving discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     from backend.services.import_service import import_fic_from_url
 
@@ -1039,9 +1066,10 @@ async def archive_discovery(db: AsyncSession, discovery_id: int) -> dict:
     discovery.archived_fic_id = fic_result["fic_id"]
     await db.flush()
 
-    logger.info("Discovery %d archived as fic %d: %s", discovery_id, fic_result["fic_id"], fic_result["title"])
-
-    await _safe_log(db, "info", "scanner", f"Discovery archived: \"{fic_result['title']}\"", source_site=discovery.source_site)
+    logger.info(
+        'Discovery archived: "%s"', fic_result["title"],
+        extra={"event_type": "scanner", "source_site": discovery.source_site},
+    )
 
     return {
         "discovery_id": discovery.id,
@@ -1060,19 +1088,19 @@ async def dismiss_discovery(db: AsyncSession, discovery_id: int) -> dict:
     if discovery is None:
         raise ValueError("Discovery not found")
 
-    logger.info("Dismissing discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id)
+    logger.info("Dismissing discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     discovery.is_dismissed = True
     await db.flush()
 
-    logger.info("Dismissed discovery %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id)
+    logger.info("Discovery dismissed: %d (%s/%s)", discovery_id, discovery.source_site, discovery.source_id, extra={"event_type": "scanner", "source_site": discovery.source_site})
 
     return {"success": True}
 
 
 # Dismisses multiple discoveries at once
 async def bulk_dismiss(db: AsyncSession, discovery_ids: list[int]) -> dict:
-    logger.info("Bulk dismissing %d discoveries", len(discovery_ids))
+    logger.info("Bulk dismissing %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
     await db.execute(
         update(ScannerDiscovery)
         .where(ScannerDiscovery.id.in_(discovery_ids))
@@ -1080,16 +1108,14 @@ async def bulk_dismiss(db: AsyncSession, discovery_ids: list[int]) -> dict:
     )
     await db.flush()
 
-    logger.info("Bulk dismiss complete: %d discoveries dismissed", len(discovery_ids))
-
-    await _safe_log(db, "info", "scanner", f"Bulk dismissed {len(discovery_ids)} discoveries")
+    logger.info("Bulk dismissed %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
 
     return {"dismissed": len(discovery_ids)}
 
 
 # Archives multiple discoveries by importing each into the library
 async def bulk_archive(db: AsyncSession, discovery_ids: list[int]) -> dict:
-    logger.info("Bulk archiving %d discoveries", len(discovery_ids))
+    logger.info("Bulk archiving %d discoveries", len(discovery_ids), extra={"event_type": "scanner"})
     archived = 0
     errors = []
 
@@ -1099,12 +1125,10 @@ async def bulk_archive(db: AsyncSession, discovery_ids: list[int]) -> dict:
             archived += 1
 
         except Exception as e:
-            logger.error("Bulk archive failed for discovery %d: %s", did, e)
+            logger.error("Bulk archive failed for discovery", extra={"event_type": "scanner", "details": json.dumps({"discovery_id": did, "error": str(e)})})
             errors.append({"discovery_id": did, "error": str(e)})
 
-    logger.info("Bulk archive complete: %d archived, %d errors", archived, len(errors))
-
-    await _safe_log(db, "info", "scanner", f"Bulk archive: {archived} archived, {len(errors)} errors")
+    logger.info("Bulk archive: %d archived, %d errors", archived, len(errors), extra={"event_type": "scanner"})
 
     return {"archived": archived, "errors": errors}
 
@@ -1117,8 +1141,9 @@ async def get_discovery_stats(db: AsyncSession) -> list[dict]:
         "SUM(CASE WHEN enrichment_status = 'pending' THEN 1 ELSE 0 END) as pending, "
         "SUM(CASE WHEN is_archived = 1 THEN 1 ELSE 0 END) as archived, "
         "SUM(CASE WHEN is_dismissed = 1 THEN 1 ELSE 0 END) as dismissed, "
-        "SUM(CASE WHEN is_archived = 0 AND is_dismissed = 0 THEN 1 ELSE 0 END) as new "
-        "FROM scanner_discoveries GROUP BY scanner_tag ORDER BY scanner_tag"
+        "SUM(CASE WHEN is_archived = 0 AND is_dismissed = 0 AND enrichment_status != 'not_found' THEN 1 ELSE 0 END) as new "
+        "FROM scanner_discoveries WHERE enrichment_status != 'not_found' "
+        "GROUP BY scanner_tag ORDER BY scanner_tag"
     ))
 
     return [

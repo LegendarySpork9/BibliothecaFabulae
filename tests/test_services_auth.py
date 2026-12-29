@@ -147,7 +147,7 @@ async def test_refresh_tokens_updates_last_used(db_session: AsyncSession):
     assert success is True
 
     # Now refresh
-    success2, new_access, new_refresh, _rem3 = await refresh_tokens(db_session, refresh_raw)
+    success2, new_access, new_refresh, _rem3, _exp3 = await refresh_tokens(db_session, refresh_raw)
     assert success2 is True
     assert new_access is not None
     assert new_refresh is not None

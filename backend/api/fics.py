@@ -1,5 +1,6 @@
 # Load libraries
 import json
+import logging
 import os
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -26,6 +27,8 @@ from backend.services.fic_service import (
     search_fic_content,
     toggle_favourite,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/fics", tags=["fics"])
 
@@ -112,6 +115,7 @@ async def import_fic(
 
                 except Exception:
                     await session.rollback()
+                    logging.getLogger(__name__).warning("Failed to update job status to 'Fetching metadata' for %s", body.url, exc_info=True)
 
             async with async_session() as session:
                 try:
@@ -150,6 +154,7 @@ async def import_fic(
 
                 except Exception:
                     await session.rollback()
+                    logging.getLogger(__name__).warning("Failed to update job status to 'Downloading' for %s", body.url, exc_info=True)
 
             async with async_session() as session:
                 try:
@@ -190,6 +195,7 @@ async def import_fic(
 
                         except Exception:
                             await err_session.rollback()
+                            logging.getLogger(__name__).error("Failed to record import failure for %s", body.url, exc_info=True)
 
     background_tasks.add_task(_run_import)
 
@@ -252,6 +258,7 @@ async def clear_all_downloads(
 async def list_fics(
     source_site: str | None = Query(None),
     is_complete: bool | None = Query(None),
+    completion_status: str | None = Query(None),
     is_favourite: bool | None = Query(None),
     is_source_available: bool | None = Query(None),
     import_method: str | None = Query(None),
@@ -287,6 +294,7 @@ async def list_fics(
         db,
         source_site=source_site,
         is_complete=is_complete,
+        completion_status=completion_status,
         is_favourite=is_favourite,
         is_source_available=is_source_available,
         import_method=import_method,
@@ -313,6 +321,7 @@ async def list_fics(
 async def list_filter_options(
     source_site: str | None = Query(None),
     is_complete: bool | None = Query(None),
+    completion_status: str | None = Query(None),
     is_favourite: bool | None = Query(None),
     is_source_available: bool | None = Query(None),
     import_method: str | None = Query(None),
@@ -342,6 +351,7 @@ async def list_filter_options(
         db,
         source_site=source_site,
         is_complete=is_complete,
+        completion_status=completion_status,
         is_favourite=is_favourite,
         is_source_available=is_source_available,
         import_method=import_method,
@@ -420,18 +430,19 @@ async def remove_fic(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        import logging
         from backend.models.fic import Fic
-        from backend.services.system_log_service import create_log
 
         fic_row = (await db.execute(select(Fic.title, Fic.source_site).where(Fic.id == fic_id))).one_or_none()
-        logging.getLogger(__name__).info("Deleting fic %d: %s", fic_id, fic_row[0] if fic_row else "unknown")
-        await create_log(db, "info", "import", f"Fic deleted: {fic_row[0] if fic_row else fic_id}",
-                         source_site=fic_row[1] if fic_row else None,
-                         details=json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None}))
+        logger.info("Deleting fic", extra={"event_type": "import", "details": json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None})})
         await delete_fic(db, fic_id)
+        logger.info(
+            "Fic deleted",
+            extra={"event_type": "import", "source_site": fic_row[1] if fic_row else None,
+                   "details": json.dumps({"fic_id": fic_id, "title": fic_row[0] if fic_row else None})},
+        )
 
     except ValueError as e:
+        logger.warning("Fic deletion failed", extra={"event_type": "import", "details": json.dumps({"fic_id": fic_id, "error": str(e)})})
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(e),
@@ -523,7 +534,7 @@ async def download_epub(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        path = await get_epub_path(db, fic_id)
+        path, title = await get_epub_path(db, fic_id)
 
     except ValueError as e:
         raise HTTPException(
@@ -533,11 +544,8 @@ async def download_epub(
 
     import os
     import re
-    from backend.models.fic import Fic
 
-    fic_result = await db.execute(select(Fic.title).where(Fic.id == fic_id))
-    fic_title = fic_result.scalar()
-    safe_title = re.sub(r'[^\w\s\-]', '', fic_title or '').strip()[:100] if fic_title else ''
+    safe_title = re.sub(r'[^\w\s\-]', '', title).strip()[:100] if title else ''
     filename = f"{safe_title}.epub" if safe_title else os.path.basename(path)
 
     return FileResponse(

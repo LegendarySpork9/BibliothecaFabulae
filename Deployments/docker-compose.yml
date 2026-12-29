@@ -3,10 +3,14 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        VAULT_LIB_PAT: ${VAULT_LIB_PAT:-}
     restart: unless-stopped
     env_file: .env
     expose:
       - "8000"
+    secrets:
+      - vault_secret_id
     volumes:
       - app-data:/app/data
       - app-logs:/app/logs
@@ -27,6 +31,10 @@ services:
       - ./nginx/ssl:/etc/nginx/ssl:ro
     depends_on:
       - app
+
+secrets:
+  vault_secret_id:
+    file: ${VAULT_SECRET_FILE:-./vault_secret_id.txt}
 
 volumes:
   app-data:

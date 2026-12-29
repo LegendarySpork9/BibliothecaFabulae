@@ -26,7 +26,9 @@ async def check_source_auth(db: AsyncSession, source_id: int) -> dict:
 
         return {"source_id": source_id, "auth_status": "valid"}
 
-    if not source.auth_data_encrypted:
+    from backend.services.source_service import _get_vault_source_auth
+
+    if not source.auth_data_encrypted and not _get_vault_source_auth(source.site_key):
         source.auth_status = "expired"
         source.auth_last_checked = utcnow()
         await db.flush()
@@ -47,22 +49,3 @@ async def check_source_auth(db: AsyncSession, source_id: int) -> dict:
     await db.flush()
 
     return {"source_id": source_id, "auth_status": "valid"}
-
-
-# Checks authentication health for all enabled sources
-async def check_all_source_auth(db: AsyncSession) -> list[dict]:
-    result = await db.execute(
-        select(Source).where(Source.is_enabled == True)  # noqa: E712
-    )
-    sources = result.scalars().all()
-    results = []
-
-    for source in sources:
-        try:
-            check_result = await check_source_auth(db, source.id)
-            results.append(check_result)
-
-        except Exception:
-            logger.exception("Auth health check failed for source %d", source.id)
-
-    return results

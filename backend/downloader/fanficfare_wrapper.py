@@ -1,5 +1,6 @@
 # Load libraries
 import asyncio
+import json
 import logging
 import os
 import re
@@ -77,7 +78,7 @@ SITE_KEY_TO_DOMAIN = {
 }
 
 
-FLARESOLVERR_SESSION_NAME = "FanFicFareSession"
+FLARESOLVERR_SESSION_NAME = f"FanFicFareSession_{os.getpid()}"
 
 
 async def _inject_cookies_into_flaresolverr_session(
@@ -112,7 +113,7 @@ async def _inject_cookies_into_flaresolverr_session(
             })
 
             if create_resp.json().get("status") != "ok":
-                logger.error("FlareSolverr: failed to create session for cookie injection")
+                logger.error("FlareSolverr: failed to create session for cookie injection", extra={"event_type": "download", "details": json.dumps({"site_url": site_url})})
                 return False
 
             inject_resp = await client.post(f"{flaresolverr_url}/v1", json={
@@ -124,10 +125,10 @@ async def _inject_cookies_into_flaresolverr_session(
             })
 
             if inject_resp.json().get("status") != "ok":
-                logger.error("FlareSolverr: cookie injection request failed")
+                logger.error("FlareSolverr: cookie injection request failed", extra={"event_type": "download", "details": json.dumps({"site_url": site_url})})
                 return False
 
-            logger.info("FlareSolverr: cookies injected into session for %s", site_url)
+            logger.info("FlareSolverr: cookies injected into session", extra={"event_type": "download", "details": json.dumps({"site_url": site_url})})
             return True
 
     except Exception:
@@ -184,27 +185,27 @@ def _ao3_curl_login(
 
                     if consecutive_timeouts >= _AO3_LOGIN_MAX_TIMEOUTS:
                         logger.error(
-                            "AO3 login timed out %d times consecutively",
-                            consecutive_timeouts,
+                            "AO3 login timed out consecutively",
+                            extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"consecutive_timeouts": consecutive_timeouts})},
                         )
                         return None
 
                     logger.warning(
-                        "AO3 login request timed out (%d/%d). Retrying in %ds",
-                        consecutive_timeouts, _AO3_LOGIN_MAX_TIMEOUTS, backoff,
+                        "AO3 login request timed out — retrying",
+                        extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"attempt": consecutive_timeouts, "max_attempts": _AO3_LOGIN_MAX_TIMEOUTS, "backoff_seconds": backoff})},
                     )
                     time.sleep(backoff)
                     total_waited += backoff
                     backoff = min(backoff * 2, _AO3_LOGIN_BACKOFF_MAX)
                     continue
 
-                logger.error("AO3 login request failed: %s", e)
+                logger.error("AO3 login request failed", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"error": str(e)})})
                 return None
 
             consecutive_timeouts = 0
 
             if login_resp.status_code == 403:
-                logger.error("AO3 login blocked (403 Forbidden)")
+                logger.error("AO3 login blocked (403 Forbidden)", extra={"event_type": "sync", "source_site": "ao3"})
                 return None
 
             if login_resp.status_code != 429:
@@ -220,12 +221,12 @@ def _ao3_curl_login(
 
                 return auth_cookies
 
-            logger.warning("AO3 login rate limited (429). Retrying in %ds", backoff)
+            logger.warning("AO3 login rate limited (429) — retrying", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"backoff_seconds": backoff})})
             time.sleep(backoff)
             total_waited += backoff
             backoff = min(backoff * 2, _AO3_LOGIN_BACKOFF_MAX)
 
-        logger.error("AO3 login still failing after %ds of backoff", total_waited)
+        logger.error("AO3 login still failing after backoff", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"total_waited_seconds": total_waited})})
         return None
 
 
@@ -233,7 +234,7 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
     global _ao3_cookie_cache, _ao3_cookie_expires
 
     if _ao3_cookie_cache and time.time() < _ao3_cookie_expires:
-        logger.info("AO3 login: FlareSolverr session already authenticated (cached)")
+        logger.info("AO3 login: FlareSolverr session already authenticated (cached)", extra={"event_type": "sync", "source_site": "ao3"})
         return True
 
     try:
@@ -253,7 +254,7 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
             })
 
             if create_resp.json().get("status") != "ok":
-                logger.error("AO3 login: failed to create FlareSolverr session")
+                logger.error("AO3 login: failed to create FlareSolverr session", extra={"event_type": "sync", "source_site": "ao3"})
                 return False
 
             get_resp = await client.post(f"{flaresolverr_url}/v1", json={
@@ -265,7 +266,7 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
             get_data = get_resp.json()
 
             if get_data.get("status") != "ok":
-                logger.error("AO3 login: FlareSolverr GET login page failed")
+                logger.error("AO3 login: FlareSolverr GET login page failed", extra={"event_type": "sync", "source_site": "ao3"})
                 return False
 
             html = get_data["solution"]["response"]
@@ -278,7 +279,7 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
                 token_match = re.search(r'name="authenticity_token"[^>]*value="([^"]+)"', html)
 
             if not token_match:
-                logger.error("AO3 login: could not find CSRF token")
+                logger.error("AO3 login: could not find CSRF token", extra={"event_type": "sync", "source_site": "ao3"})
                 return False
 
             token = token_match.group(1)
@@ -294,7 +295,7 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
             has_user_creds = any(c["name"] == "user_credentials" for c in auth_cookies)
 
             if not has_user_creds:
-                logger.error("AO3 login: direct POST did not return user_credentials cookie")
+                logger.error("AO3 login: direct POST did not return user_credentials cookie", extra={"event_type": "sync", "source_site": "ao3"})
                 return False
 
             inject_resp = await client.post(f"{flaresolverr_url}/v1", json={
@@ -306,20 +307,20 @@ async def _prepare_ao3_flaresolverr_session(username: str, password: str, flares
             })
 
             if inject_resp.json().get("status") != "ok":
-                logger.error("AO3 login: failed to inject cookies into FlareSolverr session")
+                logger.error("AO3 login: failed to inject cookies into FlareSolverr session", extra={"event_type": "sync", "source_site": "ao3"})
                 return False
 
             verify_cookies = inject_resp.json()["solution"].get("cookies", [])
             cookie_names = {c["name"] for c in verify_cookies}
 
             if "user_credentials" in cookie_names:
-                logger.info("AO3 login: FlareSolverr session authenticated successfully")
+                logger.info("AO3 login: FlareSolverr session authenticated successfully", extra={"event_type": "sync", "source_site": "ao3"})
                 _ao3_cookie_cache = "authenticated"
                 _ao3_cookie_expires = time.time() + 7200
                 return True
             
             else:
-                logger.warning("AO3 login: cookies injected but user_credentials not in session")
+                logger.warning("AO3 login: cookies injected but user_credentials not in session", extra={"event_type": "sync", "source_site": "ao3"})
                 _ao3_cookie_cache = "authenticated"
                 _ao3_cookie_expires = time.time() + 7200
                 return True
@@ -408,7 +409,7 @@ async def download_fic(
     auth_type: str = "none",
     delay_ms: int = 2000,
 ) -> DownloadResult:
-    logger.info("Downloading fic from %s (site: %s)", url, site_key)
+    logger.info("Downloading fic", extra={"event_type": "download", "source_site": site_key, "details": json.dumps({"url": url})})
     os.makedirs(output_dir, exist_ok=True)
 
     from backend.core.config import settings as app_settings
@@ -469,8 +470,8 @@ async def download_fic(
                 if attempt < len(RETRY_BACKOFFS):
                     wait = RETRY_BACKOFFS[attempt]
                     logger.warning(
-                        "Rate limited (429) downloading %s — backing off %ds (attempt %d/%d)",
-                        url, wait, attempt + 1, len(RETRY_BACKOFFS),
+                        "Rate limited (429) downloading — backing off",
+                        extra={"event_type": "download", "source_site": site_key, "details": json.dumps({"url": url, "backoff_seconds": wait, "attempt": attempt + 1, "max_attempts": len(RETRY_BACKOFFS)})},
                     )
                     await asyncio.sleep(wait)
                     continue
@@ -482,7 +483,7 @@ async def download_fic(
                 )
 
             if process.returncode != 0:
-                logger.error("FanFicFare failed for %s: %s", url, combined.strip())
+                logger.error("FanFicFare failed", extra={"event_type": "download", "source_site": site_key, "details": json.dumps({"url": url, "output": combined.strip()[:500]})})
 
                 return DownloadResult(
                     epub_path="",
@@ -497,12 +498,11 @@ async def download_fic(
                     global _ao3_cookie_cache
                     _ao3_cookie_cache = None
                     _ao3_cookie_expires = 0
-                    logger.warning("AO3 login cookie rejected — clearing cache for retry")
+                    logger.warning("AO3 login cookie rejected — clearing cache for retry", extra={"event_type": "download", "source_site": "ao3"})
 
                 logger.error(
-                    "FanFicFare produced no EPUB for %s (rc=%d). stdout: %s | stderr: %s | files: %s",
-                    url, process.returncode, stdout.strip()[:300], stderr.strip()[:300],
-                    os.listdir(output_dir),
+                    "FanFicFare produced no EPUB",
+                    extra={"event_type": "download", "source_site": site_key, "details": json.dumps({"url": url, "return_code": process.returncode, "stdout": stdout.strip()[:300], "stderr": stderr.strip()[:300], "files": os.listdir(output_dir)})},
                 )
                 return DownloadResult(
                     epub_path="",
@@ -609,7 +609,7 @@ async def update_fic(
     auth_type: str = "none",
     delay_ms: int = 2000,
 ) -> UpdateResult:
-    logger.info("Checking for updates: %s (site: %s)", url, site_key)
+    logger.info("Checking for updates", extra={"event_type": "update_check", "source_site": site_key, "details": json.dumps({"url": url})})
     import shutil
 
     os.makedirs(output_dir, exist_ok=True)
@@ -652,8 +652,8 @@ async def update_fic(
                 if attempt < len(RETRY_BACKOFFS):
                     wait = RETRY_BACKOFFS[attempt]
                     logger.warning(
-                        "Rate limited (429) updating %s — backing off %ds (attempt %d/%d)",
-                        url, wait, attempt + 1, len(RETRY_BACKOFFS),
+                        "Rate limited (429) updating — backing off",
+                        extra={"event_type": "update_check", "source_site": site_key, "details": json.dumps({"url": url, "backoff_seconds": wait, "attempt": attempt + 1, "max_attempts": len(RETRY_BACKOFFS)})},
                     )
                     await asyncio.sleep(wait)
                     continue

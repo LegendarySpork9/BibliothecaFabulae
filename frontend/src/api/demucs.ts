@@ -66,3 +66,21 @@ export async function approveIsolatedClip(
     existing_profile_id: existingProfileId ?? null,
   });
 }
+
+export async function extractClipSegment(
+  filePath: string,
+  startSeconds: number,
+  endSeconds: number,
+  name: string,
+  existingProfileId?: number,
+  isolate?: boolean,
+): Promise<void> {
+  await client.post("/demucs/extract-segment", {
+    file_path: filePath,
+    start_seconds: startSeconds,
+    end_seconds: endSeconds,
+    name,
+    existing_profile_id: existingProfileId ?? null,
+    isolate: isolate ?? false,
+  });
+}

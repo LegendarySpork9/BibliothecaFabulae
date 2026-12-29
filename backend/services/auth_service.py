@@ -1,5 +1,6 @@
 # Load libraries
 import hashlib
+import json
 import logging
 import re
 import uuid
@@ -96,18 +97,11 @@ async def get_totp_temp_token(db: AsyncSession) -> str | None:
 async def authenticate_user(
     db: AsyncSession, username: str, password: str
 ) -> tuple[bool, str | None]:
-    logger.info("Login attempt for username: %s", username)
+    logger.info("Login attempt: %s", username, extra={"event_type": "auth"})
     lockout_key = f"login:{username}"
 
     if login_attempts.is_locked_out(lockout_key):
-        logger.warning("Account locked out due to repeated failures: %s", username)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "warning", "auth", f"Account locked out: {username}")
-
-        except Exception:
-            pass
+        logger.warning("Account locked out: %s", username, extra={"event_type": "auth"})
 
         return False, None
 
@@ -116,14 +110,7 @@ async def authenticate_user(
 
     if user is None or not verify_password(password, user.password_hash):
         login_attempts.record_failure(lockout_key)
-        logger.warning("Failed login attempt for username: %s", username)
-
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "warning", "auth", f"Failed login attempt: {username}")
-
-        except Exception:
-            pass
+        logger.warning("Failed login attempt: %s", username, extra={"event_type": "auth"})
 
         return False, None
 
@@ -140,7 +127,7 @@ async def verify_totp_and_issue_tokens(
     totp_code: str,
     remember_device: bool = False,
     device_name: str | None = None,
-) -> tuple[bool, str | None, str | None]:
+) -> tuple[bool, str | None, str | None, bool]:
     try:
         payload = decode_token(temp_token)
 
@@ -154,7 +141,7 @@ async def verify_totp_and_issue_tokens(
     totp_key = f"totp:{user_id}"
 
     if login_attempts.is_locked_out(totp_key):
-        logger.warning("TOTP locked out due to repeated failures for user_id: %d", user_id)
+        logger.warning("TOTP locked out due to repeated failures", extra={"event_type": "auth"})
         return False, None, None, False
 
     result = await db.execute(select(User).where(User.id == user_id))
@@ -171,17 +158,12 @@ async def verify_totp_and_issue_tokens(
 
     if not verify_totp(totp_secret, totp_code):
         login_attempts.record_failure(totp_key)
-        logger.warning("Failed TOTP verification for user_id: %d", user_id)
+        logger.warning("Failed TOTP verification", extra={"event_type": "auth"})
         return False, None, None, False
 
     login_attempts.clear(totp_key)
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "auth", f"Login successful: {user.username}")
-        
-    except Exception:
-        pass
+    logger.info("Login successful: %s", user.username, extra={"event_type": "auth"})
 
     access_token = create_access_token(user.id)
 
@@ -218,7 +200,7 @@ async def verify_totp_and_issue_tokens(
 # Rotates a refresh token and issues a new access token
 async def refresh_tokens(
     db: AsyncSession, refresh_token_raw: str, current_ua: str | None = None
-) -> tuple[bool, str | None, str | None]:
+):
     token_hash = _hash_token(refresh_token_raw)
 
     result = await db.execute(
@@ -231,25 +213,25 @@ async def refresh_tokens(
             await db.delete(token_row)
             await db.flush()
 
-        return False, None, None, False
+        return False, None, None, False, None
 
     if current_ua and token_row.device_name:
         parsed_ua = _parse_user_agent(current_ua)
 
         if parsed_ua != token_row.device_name:
             logger.warning(
-                "Refresh token device mismatch: expected %r, got %r",
-                token_row.device_name,
-                parsed_ua,
+                "Refresh token device mismatch",
+                extra={"event_type": "auth", "details": json.dumps({"expected": token_row.device_name, "received": parsed_ua})},
             )
             await db.delete(token_row)
             await db.flush()
 
-            return False, None, None, False
+            return False, None, None, False, None
 
     user_id = token_row.user_id
     remember_device = token_row.remember_device
     device_name = token_row.device_name
+    original_expires_at = token_row.expires_at
 
     await db.delete(token_row)
     await db.flush()
@@ -259,31 +241,18 @@ async def refresh_tokens(
     new_refresh_raw = uuid.uuid4().hex + uuid.uuid4().hex
     new_hash = _hash_token(new_refresh_raw)
 
-    remember_days = 7
-    settings_result = await db.execute(select(Settings).where(Settings.id == 1))
-    settings_row = settings_result.scalar_one_or_none()
-
-    if settings_row and settings_row.remember_device_days:
-        remember_days = settings_row.remember_device_days
-
-    if remember_device:
-        expires_at = utcnow() + timedelta(days=remember_days)
-
-    else:
-        expires_at = utcnow() + timedelta(hours=24)
-
     new_token = RefreshToken(
         user_id=user_id,
         token_hash=new_hash,
         device_name=device_name,
         remember_device=remember_device,
-        expires_at=expires_at,
+        expires_at=original_expires_at,
         last_used_at=utcnow(),
     )
     db.add(new_token)
     await db.flush()
 
-    return True, access_token, new_refresh_raw, remember_device
+    return True, access_token, new_refresh_raw, remember_device, original_expires_at
 
 
 # Revokes a single refresh token by its raw value

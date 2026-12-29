@@ -20,7 +20,16 @@ jobs:
         cache: 'pip'
 
     - name: Install backend dependencies
-      run: pip install -r Deployments/requirements-dev.txt
+      env:
+        VAULT_LIB_PAT: ${{ secrets.VAULT_LIB_PAT }}
+      run: |
+        if [ -n "${VAULT_LIB_PAT}" ]; then
+          git config --global url."https://${VAULT_LIB_PAT}@github.com/".insteadOf "https://github.com/"
+          pip install -r Deployments/requirements-dev.txt
+          git config --global --remove-section url."https://${VAULT_LIB_PAT}@github.com/"
+        else
+          pip install -r <(grep -v 'hunter-vault' Deployments/requirements.txt) -r <(tail -n +2 Deployments/requirements-dev.txt)
+        fi
 
     - name: Setup Node.js
       uses: actions/setup-node@v4

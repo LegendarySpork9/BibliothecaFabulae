@@ -7,6 +7,7 @@ import {
   Loader2,
   Mic,
   Play,
+  Scissors,
   Search,
   Settings2,
   Square,
@@ -27,6 +28,7 @@ import {
 } from "../../api/voiceProfiles";
 import {
   approveIsolatedClip,
+  extractClipSegment,
   getIsolationResult,
   isolateVocals,
   previewClip,
@@ -349,7 +351,51 @@ function ClipSearchTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onSu
   const [approveTarget, setApproveTarget] = useState<"new" | "existing">("new");
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
   const [playingPath, setPlayingPath] = useState<string | null>(null);
+  const [trimmingPath, setTrimmingPath] = useState<string | null>(null);
+  const [trimStart, setTrimStart] = useState("0");
+  const [trimEnd, setTrimEnd] = useState("30");
+  const [trimName, setTrimName] = useState("");
+  const [trimTarget, setTrimTarget] = useState<"new" | "existing">("new");
+  const [trimProfileId, setTrimProfileId] = useState<number | null>(null);
+  const [trimIsolate, setTrimIsolate] = useState(false);
+  const [trimSaving, setTrimSaving] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  function openTrim(clip: ClipSearchResult) {
+    setTrimmingPath(trimmingPath === clip.path ? null : clip.path);
+    setTrimStart("0");
+    setTrimEnd(String(clip.duration_seconds ?? 30));
+    setTrimName(clip.filename.replace(/\.[^.]+$/, ""));
+    setTrimTarget("new");
+    setTrimProfileId(null);
+    setTrimIsolate(false);
+  }
+
+  async function handleTrimSave() {
+    if (!trimmingPath) return;
+    if (trimTarget === "new" && !trimName.trim()) return;
+    if (trimTarget === "existing" && !trimProfileId) return;
+    setTrimSaving(true);
+    try {
+      await extractClipSegment(
+        trimmingPath,
+        Number(trimStart) || 0,
+        Number(trimEnd) || 0,
+        trimName.trim() || "clip",
+        trimTarget === "existing" ? trimProfileId ?? undefined : undefined,
+        trimIsolate,
+      );
+      onSuccess();
+      showToast(
+        trimTarget === "existing" ? "Segment added to profile" : "Profile created from segment",
+        "success",
+      );
+      setTrimmingPath(null);
+    } catch {
+      showToast("Failed to extract segment", "error");
+    }
+    setTrimSaving(false);
+  }
 
   async function handleSearch() {
     if (!query.trim()) return;
@@ -530,8 +576,8 @@ function ClipSearchTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onSu
         <div className="space-y-1.5 max-h-60 overflow-y-auto">
           <p className="text-xs text-gray-500">{results.length} clips found</p>
           {results.map((clip, i) => (
+            <div key={i}>
             <div
-              key={i}
               className="flex items-center justify-between py-2 px-3 bg-gray-750 rounded-lg text-sm"
             >
               <div className="min-w-0 flex-1">
@@ -556,6 +602,17 @@ function ClipSearchTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onSu
                   )}
                 </button>
                 <button
+                  onClick={() => openTrim(clip)}
+                  className={`p-1.5 text-xs rounded transition-colors ${
+                    trimmingPath === clip.path
+                      ? "bg-amber-600 text-white"
+                      : "bg-gray-700 text-gray-200 hover:bg-gray-600"
+                  }`}
+                  title="Trim & save segment"
+                >
+                  <Scissors className="h-3.5 w-3.5" />
+                </button>
+                <button
                   onClick={() => handleIsolate(clip.path, clip.filename)}
                   disabled={isolatingPath !== null}
                   className="px-3 py-1 text-xs bg-purple-600 text-white rounded hover:bg-purple-500 disabled:opacity-50"
@@ -563,6 +620,59 @@ function ClipSearchTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onSu
                   Isolate
                 </button>
               </div>
+            </div>
+
+            {trimmingPath === clip.path && (
+              <div className="ml-2 mr-2 mb-1 p-3 bg-gray-700 rounded-lg border border-gray-600 space-y-2">
+                <div className="flex items-end gap-2 flex-wrap">
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-0.5">Start (s)</label>
+                    <input type="number" step={0.1} min={0} value={trimStart} onChange={(e) => setTrimStart(e.target.value)}
+                      disabled={trimSaving}
+                      className="w-20 px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-gray-400 mb-0.5">End (s)</label>
+                    <input type="number" step={0.1} min={0} value={trimEnd} onChange={(e) => setTrimEnd(e.target.value)}
+                      disabled={trimSaving}
+                      className="w-20 px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                  </div>
+                  <div className="flex gap-1">
+                    <button onClick={() => setTrimTarget("new")} disabled={trimSaving}
+                      className={`px-2 py-1 text-xs rounded border border-transparent disabled:opacity-50 ${trimTarget === "new" ? "bg-indigo-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"}`}>
+                      New
+                    </button>
+                    <button onClick={() => setTrimTarget("existing")} disabled={profiles.length === 0 || trimSaving}
+                      className={`px-2 py-1 text-xs rounded border border-transparent disabled:opacity-30 ${trimTarget === "existing" ? "bg-indigo-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"}`}>
+                      Existing
+                    </button>
+                  </div>
+                  {trimTarget === "new" ? (
+                    <input type="text" value={trimName} onChange={(e) => setTrimName(e.target.value)} placeholder="Profile name"
+                      disabled={trimSaving}
+                      className="flex-1 min-w-[120px] px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 placeholder-gray-500 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                  ) : (
+                    <select value={trimProfileId ?? ""} onChange={(e) => setTrimProfileId(e.target.value ? Number(e.target.value) : null)}
+                      disabled={trimSaving}
+                      className="flex-1 min-w-[120px] px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50">
+                      <option value="">Select profile...</option>
+                      {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  )}
+                  <label className={`flex items-center gap-1 py-1 text-xs text-gray-300 border border-transparent ${trimSaving ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}>
+                    <input type="checkbox" checked={trimIsolate} onChange={(e) => setTrimIsolate(e.target.checked)}
+                      disabled={trimSaving}
+                      className="h-3.5 w-3.5 rounded border-gray-600 text-indigo-600 focus:ring-indigo-500" />
+                    Isolate vocals
+                  </label>
+                  <button onClick={handleTrimSave}
+                    disabled={trimSaving || Number(trimEnd) <= Number(trimStart) || (trimTarget === "new" ? !trimName.trim() : !trimProfileId)}
+                    className="px-3 py-1 text-xs bg-green-600 text-white rounded border border-transparent hover:bg-green-500 disabled:opacity-50">
+                    {trimSaving ? (trimIsolate ? "Isolating..." : "Saving...") : "Save Segment"}
+                  </button>
+                </div>
+              </div>
+            )}
             </div>
           ))}
         </div>
@@ -715,7 +825,50 @@ function GameExtractTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onS
   const [selectedProfileId, setSelectedProfileId] = useState<number | null>(null);
   const [approving, setApproving] = useState(false);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
+  const [trimmingIndex, setTrimmingIndex] = useState<number | null>(null);
+  const [trimStart, setTrimStart] = useState("0");
+  const [trimEnd, setTrimEnd] = useState("30");
+  const [trimName, setTrimName] = useState("");
+  const [trimTarget, setTrimTarget] = useState<"new" | "existing">("new");
+  const [trimProfileId, setTrimProfileId] = useState<number | null>(null);
+  const [trimIsolate, setTrimIsolate] = useState(false);
+  const [trimSaving, setTrimSaving] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  function openTrimGame(clip: GameVoiceClip) {
+    setTrimmingIndex(trimmingIndex === clip.index ? null : clip.index);
+    setTrimStart("0");
+    setTrimEnd(String(clip.duration_seconds ?? 30));
+    setTrimName(clip.filename.replace(/\.[^.]+$/, ""));
+    setTrimTarget("new");
+    setTrimProfileId(null);
+    setTrimIsolate(false);
+  }
+
+  async function handleTrimSaveGame(clip: GameVoiceClip) {
+    if (trimTarget === "new" && !trimName.trim()) return;
+    if (trimTarget === "existing" && !trimProfileId) return;
+    setTrimSaving(true);
+    try {
+      await extractClipSegment(
+        clip.path,
+        Number(trimStart) || 0,
+        Number(trimEnd) || 0,
+        trimName.trim() || "clip",
+        trimTarget === "existing" ? trimProfileId ?? undefined : undefined,
+        trimIsolate,
+      );
+      onSuccess();
+      showToast(
+        trimTarget === "existing" ? "Segment added to profile" : "Profile created from segment",
+        "success",
+      );
+      setTrimmingIndex(null);
+    } catch {
+      showToast("Failed to extract segment", "error");
+    }
+    setTrimSaving(false);
+  }
 
   function toggleClip(index: number) {
     setSelectedIndices((prev) => {
@@ -989,8 +1142,8 @@ function GameExtractTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onS
 
               <div className="space-y-1.5 max-h-96 overflow-y-auto">
                 {searchResults.map((clip) => (
+                  <div key={clip.index}>
                   <div
-                    key={clip.index}
                     className={`flex items-center justify-between py-2 px-3 rounded-lg text-sm cursor-pointer transition-colors ${
                       selectedIndices.has(clip.index)
                         ? "bg-indigo-900/30 border border-indigo-600"
@@ -1016,6 +1169,17 @@ function GameExtractTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onS
                           <Play className="h-3.5 w-3.5" />
                         )}
                       </button>
+                      <button
+                        onClick={(e) => { e.stopPropagation(); openTrimGame(clip); }}
+                        className={`p-1 rounded flex-shrink-0 transition-colors ${
+                          trimmingIndex === clip.index
+                            ? "bg-amber-600 text-white"
+                            : "bg-gray-700 hover:bg-gray-600 text-gray-300"
+                        }`}
+                        title="Trim & save segment"
+                      >
+                        <Scissors className="h-3.5 w-3.5" />
+                      </button>
                       <div className="min-w-0">
                         <div className="text-gray-200 truncate">{clip.filename}</div>
                         <div className="text-xs text-gray-500 truncate">
@@ -1023,6 +1187,59 @@ function GameExtractTab({ profiles, onSuccess }: { profiles: VoiceProfile[]; onS
                         </div>
                       </div>
                     </div>
+                  </div>
+
+                  {trimmingIndex === clip.index && (
+                    <div className="mx-2 mb-1 p-3 bg-gray-700 rounded-lg border border-gray-600 space-y-2" onClick={(e) => e.stopPropagation()}>
+                      <div className="flex items-end gap-2 flex-wrap">
+                        <div>
+                          <label className="block text-xs text-gray-400 mb-0.5">Start (s)</label>
+                          <input type="number" step={0.1} min={0} value={trimStart} onChange={(e) => setTrimStart(e.target.value)}
+                            disabled={trimSaving}
+                            className="w-20 px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                        </div>
+                        <div>
+                          <label className="block text-xs text-gray-400 mb-0.5">End (s)</label>
+                          <input type="number" step={0.1} min={0} value={trimEnd} onChange={(e) => setTrimEnd(e.target.value)}
+                            disabled={trimSaving}
+                            className="w-20 px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                        </div>
+                        <div className="flex gap-1">
+                          <button onClick={() => setTrimTarget("new")} disabled={trimSaving}
+                            className={`px-2 py-1 text-xs rounded border border-transparent disabled:opacity-50 ${trimTarget === "new" ? "bg-indigo-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"}`}>
+                            New
+                          </button>
+                          <button onClick={() => setTrimTarget("existing")} disabled={profiles.length === 0 || trimSaving}
+                            className={`px-2 py-1 text-xs rounded border border-transparent disabled:opacity-30 ${trimTarget === "existing" ? "bg-indigo-600 text-white" : "bg-gray-800 text-gray-400 hover:text-gray-200"}`}>
+                            Existing
+                          </button>
+                        </div>
+                        {trimTarget === "new" ? (
+                          <input type="text" value={trimName} onChange={(e) => setTrimName(e.target.value)} placeholder="Profile name"
+                            disabled={trimSaving}
+                            className="flex-1 min-w-[120px] px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 placeholder-gray-500 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50" />
+                        ) : (
+                          <select value={trimProfileId ?? ""} onChange={(e) => setTrimProfileId(e.target.value ? Number(e.target.value) : null)}
+                            disabled={trimSaving}
+                            className="flex-1 min-w-[120px] px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs text-gray-100 focus:ring-1 focus:ring-indigo-500 disabled:opacity-50">
+                            <option value="">Select profile...</option>
+                            {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                          </select>
+                        )}
+                        <label className={`flex items-center gap-1 py-1 text-xs text-gray-300 border border-transparent ${trimSaving ? "opacity-50 pointer-events-none" : "cursor-pointer"}`}>
+                          <input type="checkbox" checked={trimIsolate} onChange={(e) => setTrimIsolate(e.target.checked)}
+                            disabled={trimSaving}
+                            className="h-3.5 w-3.5 rounded border-gray-600 text-indigo-600 focus:ring-indigo-500" />
+                          Isolate vocals
+                        </label>
+                        <button onClick={() => handleTrimSaveGame(clip)}
+                          disabled={trimSaving || Number(trimEnd) <= Number(trimStart) || (trimTarget === "new" ? !trimName.trim() : !trimProfileId)}
+                          className="px-3 py-1 text-xs bg-green-600 text-white rounded border border-transparent hover:bg-green-500 disabled:opacity-50">
+                          {trimSaving ? (trimIsolate ? "Isolating..." : "Saving...") : "Save Segment"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   </div>
                 ))}
               </div>

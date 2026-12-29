@@ -6,7 +6,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.source import BookmarkSyncState, Source
-from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -44,11 +43,7 @@ async def run_bookmark_sync(db: AsyncSession, source_id: int) -> dict:
 
     clear_sync_cancel(source.site_key)
 
-    await create_log(
-        db, "info", "sync",
-        f"Bookmark sync started for {source.site_key}",
-        source_site=source.site_key,
-    )
+    logger.info("Bookmark sync started for %s", source.site_key, extra={"event_type": "sync", "source_site": source.site_key})
 
     if source.site_key == "ao3":
         from backend.downloader.ao3_sync import sync_ao3_bookmarks
@@ -78,28 +73,21 @@ async def run_bookmark_sync(db: AsyncSession, source_id: int) -> dict:
         raise ValueError(f"Bookmark sync not supported for {source.site_key}")
 
     if result.success:
-        await create_log(
-            db, "info", "sync",
-            f"Bookmark sync complete for {source.site_key}: {result.total_found} found, {result.total_new} new, {result.total_skipped} skipped",
-            source_site=source.site_key,
-            details=json.dumps({
-                "total_found": result.total_found,
-                "new": result.total_new,
-                "skipped": result.total_skipped,
-                "failed": result.total_failed,
-                "errors": result.errors[:5],
-            }),
+        logger.info(
+            "Bookmark sync complete for %s: %d found, %d new, %d skipped",
+            source.site_key, result.total_found, result.total_new, result.total_skipped,
+            extra={"event_type": "sync", "source_site": source.site_key,
+                   "details": json.dumps({"total_found": result.total_found, "new": result.total_new,
+                                           "skipped": result.total_skipped, "failed": result.total_failed,
+                                           "errors": result.errors[:5]})},
         )
-        
+
     else:
-        await create_log(
-            db, "error", "sync",
-            f"Bookmark sync failed for {source.site_key}: {'; '.join(result.errors[:3])}",
-            source_site=source.site_key,
-            details=json.dumps({
-                "total_found": result.total_found,
-                "errors": result.errors[:10],
-            }),
+        logger.error(
+            "Bookmark sync failed for %s: %s",
+            source.site_key, "; ".join(result.errors[:3]),
+            extra={"event_type": "sync", "source_site": source.site_key,
+                   "details": json.dumps({"total_found": result.total_found, "errors": result.errors[:10]})},
         )
 
     return {

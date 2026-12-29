@@ -630,6 +630,8 @@ async def generate_pdf(
     if fic is None:
         raise ValueError("Fic not found")
 
+    logger.info('PDF generation started: "%s"', fic.title, extra={"event_type": "export"})
+
     author_result = await db.execute(
         select(Author).join(fic_authors).where(fic_authors.c.fic_id == fic.id)
     )
@@ -691,21 +693,10 @@ async def generate_pdf(
         if os.path.exists(temp_path):
             os.unlink(temp_path)
 
-        try:
-            from backend.services.system_log_service import create_log
-            await create_log(db, "error", "export", f"PDF generation failed: \"{fic.title}\"")
-            
-        except Exception:
-            pass
-
+        logger.error('PDF generation failed: "%s"', fic.title, extra={"event_type": "export"})
         raise
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "export", f"PDF generated: \"{fic.title}\" ({len(chapters_db)} chapters, {options.page_size})")
-
-    except Exception:
-        pass
+    logger.info('PDF generated: "%s" (%d chapters, %s)', fic.title, len(chapters_db), options.page_size, extra={"event_type": "export"})
 
     safe_title = re.sub(r'[^\w\s\-]', '', fic.title or '').strip()[:100]
     filename = safe_title + ".pdf" if safe_title else "fic-" + str(fic_id) + ".pdf"

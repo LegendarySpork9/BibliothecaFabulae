@@ -17,8 +17,8 @@ SERIES_SCRAPE_TTL = 3600
 VALID_FILTER_KEYS = {
     "text_search", "source_site", "author_ids", "fandom_ids",
     "relationship_ids", "character_ids", "tag_ids", "rating",
-    "warnings", "categories", "is_complete", "is_source_available",
-    "reading_status", "import_method", "bookmark_rec",
+    "warnings", "categories", "is_complete", "completion_status",
+    "is_source_available", "reading_status", "import_method", "bookmark_rec",
 }
 
 BOOL_FIELDS = {"is_complete", "is_source_available", "bookmark_rec"}
@@ -63,6 +63,20 @@ async def list_collections(
     result = await db.execute(query)
     collections = result.scalars().all()
 
+    manual_col_ids = [
+        col.id for col in collections
+        if not (col.collection_type == "smart" and col.filter_rule)
+    ]
+    count_map: dict[int, int] = {}
+
+    if manual_col_ids:
+        count_rows = await db.execute(
+            select(fic_collections.c.collection_id, func.count())
+            .where(fic_collections.c.collection_id.in_(manual_col_ids))
+            .group_by(fic_collections.c.collection_id)
+        )
+        count_map = {row[0]: row[1] for row in count_rows}
+
     items = []
 
     for col in collections:
@@ -72,12 +86,7 @@ async def list_collections(
             fic_count = await count_matching_fics(db, **filter_kwargs)
 
         else:
-            count_result = await db.execute(
-                select(func.count()).select_from(fic_collections).where(
-                    fic_collections.c.collection_id == col.id
-                )
-            )
-            fic_count = count_result.scalar()
+            fic_count = count_map.get(col.id, 0)
 
         items.append({
             "id": col.id,
@@ -169,7 +178,7 @@ async def create_collection(
     collection_type: str = "user",
     filter_rule: str | None = None,
 ) -> dict:
-    logger.info("Creating %s collection: \"%s\"", collection_type, name)
+    logger.info("Creating %s collection: \"%s\"", collection_type, name, extra={"event_type": "collection"})
     col = Collection(
         name=name,
         description=description,
@@ -186,12 +195,7 @@ async def create_collection(
         filter_kwargs = _parse_filter_rule(filter_rule)
         fic_count = await count_matching_fics(db, **filter_kwargs)
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "collection", f"Collection created: \"{name}\" ({collection_type})")
-
-    except Exception:
-        pass
+    logger.info('Collection created: "%s" (%s)', name, collection_type, extra={"event_type": "collection"})
 
     return {
         "id": col.id,
@@ -234,7 +238,7 @@ async def update_collection(
 
     if filter_rule is not None and col.collection_type == "smart":
         col.filter_rule = filter_rule
-        logger.info("Updated filter rule for smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.info("Updated filter rule for smart collection \"%s\"", col.name, extra={"event_type": "collection", "details": json.dumps({"collection_id": collection_id})})
 
     await db.flush()
 
@@ -252,16 +256,11 @@ async def delete_collection(db: AsyncSession, collection_id: int) -> dict:
         raise ValueError("Collection not found")
 
     col_name = col.name
-    logger.info("Deleting collection: \"%s\" (id=%d)", col_name, collection_id)
+    logger.info('Deleting collection: "%s"', col_name, extra={"event_type": "collection"})
     await db.delete(col)
     await db.flush()
 
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "collection", f"Collection deleted: \"{col_name}\"")
-        
-    except Exception:
-        pass
+    logger.info('Collection deleted: "%s"', col_name, extra={"event_type": "collection"})
 
     return {"success": True}
 
@@ -381,7 +380,7 @@ async def _scrape_series_metadata_background(collection_id: int, source_site: st
                                                 col.cover_image_path = filepath
 
                                 except Exception:
-                                    pass
+                                    logging.getLogger(__name__).warning("Failed to download cover image", exc_info=True, extra={"event_type": "collection", "details": json.dumps({"collection_id": collection_id})})
 
                             if metadata:
                                 col.metadata_json = json.dumps(metadata)
@@ -397,7 +396,7 @@ async def _scrape_series_metadata_background(collection_id: int, source_site: st
                         raise
 
     except Exception:
-        logging.getLogger(__name__).exception("Background series metadata scrape failed")
+        logging.getLogger(__name__).exception("Background series metadata scrape failed", extra={"event_type": "collection"})
 
 
 # Adds a fic to a collection with optional position
@@ -416,7 +415,7 @@ async def add_fic_to_collection(
         raise ValueError("Collection not found")
 
     if col.collection_type == "smart":
-        logger.warning("Rejected manual add to smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.warning("Rejected manual add to smart collection \"%s\"", col.name, extra={"event_type": "collection"})
         raise ValueError("Cannot manually add fics to a smart collection")
 
     fic_result = await db.execute(select(Fic).where(Fic.id == fic_id))
@@ -467,7 +466,7 @@ async def remove_fic_from_collection(
     col = col_result.scalar_one_or_none()
 
     if col and col.collection_type == "smart":
-        logger.warning("Rejected manual remove from smart collection \"%s\" (id=%d)", col.name, collection_id)
+        logger.warning("Rejected manual remove from smart collection \"%s\"", col.name, extra={"event_type": "collection"})
         raise ValueError("Cannot manually remove fics from a smart collection")
 
     await db.execute(
@@ -535,14 +534,22 @@ async def get_collection_fics(
     result = await db.execute(query)
     rows = result.all()
 
+    fic_ids = [fic.id for fic, _pos in rows]
+    author_map: dict[int, list] = {fid: [] for fid in fic_ids}
+
+    if fic_ids:
+        author_rows = await db.execute(
+            select(Author, fic_authors.c.fic_id)
+            .join(fic_authors)
+            .where(fic_authors.c.fic_id.in_(fic_ids))
+        )
+
+        for author, fid in author_rows:
+            author_map[fid].append({"id": author.id, "name": author.name})
+
     items = []
 
     for fic, position in rows:
-        author_result = await db.execute(
-            select(Author).join(fic_authors).where(fic_authors.c.fic_id == fic.id)
-        )
-        authors = author_result.scalars().all()
-
         items.append({
             "id": fic.id,
             "source_site": fic.source_site,
@@ -552,11 +559,12 @@ async def get_collection_fics(
             "word_count": fic.word_count,
             "chapter_count": fic.chapter_count,
             "is_complete": fic.is_complete,
+            "completion_status": fic.completion_status,
             "is_favourite": fic.is_favourite,
             "is_source_available": fic.is_source_available,
             "import_method": fic.import_method,
             "date_archived": fic.date_archived.isoformat() if fic.date_archived else None,
-            "authors": [{"id": a.id, "name": a.name} for a in authors],
+            "authors": author_map.get(fic.id, []),
             "position": position,
         })
 

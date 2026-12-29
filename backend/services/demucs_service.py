@@ -131,7 +131,41 @@ def get_isolation_result(job_id: str) -> dict | None:
     return _isolation_results.get(job_id)
 
 
-# Extracts a time range from an audio file and saves it to a new file
+async def isolate_vocals_sync(input_path: str, output_dir: str) -> str:
+    if not os.path.isfile(input_path):
+        raise FileNotFoundError(f"Input file not found: {input_path}")
+
+    os.makedirs(output_dir, exist_ok=True)
+
+    proc = await asyncio.create_subprocess_exec(
+        "python", "-m", "demucs",
+        "--two-stems", "vocals",
+        "-o", output_dir,
+        input_path,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    _stdout, stderr = await proc.communicate()
+
+    if proc.returncode != 0:
+        raise RuntimeError(f"Demucs failed: {stderr.decode()[:500]}")
+
+    basename = os.path.splitext(os.path.basename(input_path))[0]
+    vocals_path = os.path.join(output_dir, "htdemucs", basename, "vocals.wav")
+
+    if not os.path.isfile(vocals_path):
+        for root, _dirs, files in os.walk(output_dir):
+            for f in files:
+                if "vocal" in f.lower() and f.endswith(".wav"):
+                    return os.path.join(root, f)
+
+    if not os.path.isfile(vocals_path):
+        raise RuntimeError("Vocals file not found in Demucs output")
+
+    return vocals_path
+
+
+
 async def extract_clip_segment(
     input_path: str,
     start_seconds: float,

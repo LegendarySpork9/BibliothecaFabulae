@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 import os
 import re
@@ -55,7 +56,7 @@ async def get_settings(db: AsyncSession) -> dict:
 
 # Validates and updates the storage directory path
 async def update_storage_path(db: AsyncSession, path: str) -> dict:
-    logger.info("Updating storage path to: %s", path)
+    logger.info("Updating storage path to: %s", path, extra={"event_type": "settings"})
     resolved_path = _validate_storage_path(path)
 
     test_file = os.path.join(resolved_path, ".bf_write_test")
@@ -79,14 +80,7 @@ async def update_storage_path(db: AsyncSession, path: str) -> dict:
 
     disk_usage = shutil.disk_usage(resolved_path)
 
-    logger.info("Storage path updated: %s", resolved_path)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "settings", f"Storage path updated: {resolved_path}")
-
-    except Exception:
-        pass
+    logger.info("Storage path updated: %s", resolved_path, extra={"event_type": "settings"})
 
     return {
         "storage_path": resolved_path,
@@ -97,7 +91,7 @@ async def update_storage_path(db: AsyncSession, path: str) -> dict:
 
 # Updates the UI theme preference
 async def update_theme(db: AsyncSession, theme: str) -> dict:
-    logger.info("Updating theme to: %s", theme)
+    logger.info("Updating theme", extra={"event_type": "settings", "details": json.dumps({"theme": theme})})
 
     if theme not in ("dark", "light"):
         raise ValueError("Theme must be 'dark' or 'light'")
@@ -111,7 +105,7 @@ async def update_theme(db: AsyncSession, theme: str) -> dict:
     settings_row.theme = theme
     await db.flush()
 
-    logger.info("Theme updated: %s", theme)
+    logger.info("Theme updated", extra={"event_type": "settings", "details": json.dumps({"theme": theme})})
 
     return {"theme": theme}
 
@@ -127,7 +121,7 @@ async def update_smtp(
     from_address: str,
     to_address: str,
 ) -> dict:
-    logger.info("Updating SMTP settings: %s:%d", host, port)
+    logger.info("Updating SMTP settings: %s:%d", host, port, extra={"event_type": "settings"})
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -146,14 +140,7 @@ async def update_smtp(
 
     await db.flush()
 
-    logger.info("SMTP settings updated: %s:%d", host, port)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "settings", f"SMTP settings updated: {host}:{port}")
-
-    except Exception:
-        pass
+    logger.info("SMTP settings updated: %s:%d", host, port, extra={"event_type": "settings"})
 
     return {"configured": True}
 
@@ -166,7 +153,7 @@ async def update_graph_api(
     client_secret: str | None,
     sender_address: str,
 ) -> dict:
-    logger.info("Updating Graph API settings for sender: %s", sender_address)
+    logger.info("Updating Graph API settings for sender: %s", sender_address, extra={"event_type": "settings"})
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -182,20 +169,13 @@ async def update_graph_api(
 
     await db.flush()
 
-    logger.info("Graph API settings updated for sender: %s", sender_address)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "settings", f"Graph API email settings updated: {sender_address}")
-
-    except Exception:
-        pass
+    logger.info("Graph API email settings updated: %s", sender_address, extra={"event_type": "settings"})
 
     return {"configured": True}
 
 
 async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
-    logger.info("Updating backup settings: %s / %s", location, schedule)
+    logger.info("Updating backup settings", extra={"event_type": "settings", "details": json.dumps({"location": location, "schedule": schedule})})
     result = await db.execute(select(Settings).where(Settings.id == 1))
     settings_row = result.scalar_one_or_none()
 
@@ -206,14 +186,14 @@ async def update_backup(db: AsyncSession, location: str, schedule: str) -> dict:
     settings_row.backup_schedule = schedule
     await db.flush()
 
-    logger.info("Backup settings updated: %s / %s", location, schedule)
+    logger.info("Backup settings updated", extra={"event_type": "settings", "details": json.dumps({"location": location, "schedule": schedule})})
 
     return {"backup_location": location, "backup_schedule": schedule}
 
 
 # Updates the number of days a device is remembered
 async def update_remember_device(db: AsyncSession, days: int) -> dict:
-    logger.info("Updating remember device days to: %d", days)
+    logger.info("Updating remember device days", extra={"event_type": "settings", "details": json.dumps({"days": days})})
 
     if days < 1 or days > 365:
         raise ValueError("Remember device days must be between 1 and 365")
@@ -227,7 +207,7 @@ async def update_remember_device(db: AsyncSession, days: int) -> dict:
     settings_row.remember_device_days = days
     await db.flush()
 
-    logger.info("Remember device days updated: %d", days)
+    logger.info("Remember device days updated", extra={"event_type": "settings", "details": json.dumps({"days": days})})
 
     return {"remember_device_days": days}
 
@@ -254,7 +234,7 @@ async def change_password(
     current_password: str,
     new_password: str,
 ) -> dict:
-    logger.info("Password change requested for user_id: %d", user_id)
+    logger.info("Password change requested for user_id: %d", user_id, extra={"event_type": "auth"})
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
@@ -269,14 +249,7 @@ async def change_password(
     user.password_hash = hash_password(new_password)
     await db.flush()
 
-    logger.info("Password changed for user: %s", user.username)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "auth", f"Password changed: {user.username}")
-        
-    except Exception:
-        pass
+    logger.info("Password changed: %s", user.username, extra={"event_type": "auth"})
 
     return {"success": True}
 
@@ -293,7 +266,7 @@ async def regenerate_totp(db: AsyncSession, user_id: int) -> dict:
     totp_uri = generate_totp_uri(totp_secret, user.username)
     qr_code_base64 = generate_qr_base64(totp_uri)
 
-    logger.info("TOTP regeneration initiated for user: %s", user.username)
+    logger.info("TOTP regeneration initiated", extra={"event_type": "auth", "details": json.dumps({"username": user.username})})
 
     return {
         "totp_secret": totp_secret,
@@ -309,7 +282,7 @@ async def confirm_new_totp(
     totp_code: str,
     pending_secret: str,
 ) -> dict:
-    logger.info("Confirming TOTP replacement for user_id: %d", user_id)
+    logger.info("Confirming TOTP replacement", extra={"event_type": "auth"})
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
 
@@ -323,7 +296,7 @@ async def confirm_new_totp(
     user.totp_verified = True
     await db.flush()
 
-    logger.info("TOTP confirmed and replaced for user: %s", user.username)
+    logger.info("TOTP confirmed and replaced", extra={"event_type": "auth", "details": json.dumps({"username": user.username})})
 
     return {"success": True}
 

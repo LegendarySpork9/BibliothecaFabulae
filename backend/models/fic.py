@@ -36,6 +36,7 @@ class Fic(Base):
     word_count: Mapped[int | None] = mapped_column(Integer)
     chapter_count: Mapped[int | None] = mapped_column(Integer)
     is_complete: Mapped[bool] = mapped_column(Boolean, default=False)
+    completion_status: Mapped[str] = mapped_column(String(20), default="unknown")
     date_published: Mapped[datetime | None] = mapped_column(DateTime)
     date_published_raw: Mapped[str | None] = mapped_column(Text)
     date_updated: Mapped[datetime | None] = mapped_column(DateTime)

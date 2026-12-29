@@ -21,13 +21,11 @@ def get_update_check_status() -> dict:
     }
 
 
-# Returns True if an update check can be started for the given fic
-def can_check_fic(fic_id: int) -> bool:
+def _can_check_fic(fic_id: int) -> bool:
     return not _bulk_check_running and fic_id not in _checking_fic_ids
 
 
-# Returns True if a bulk update check can be started
-def can_check_bulk() -> bool:
+def _can_check_bulk() -> bool:
     return not _bulk_check_running and len(_checking_fic_ids) == 0
 
 from backend.core.utils import utcnow
@@ -41,7 +39,6 @@ from backend.models.tag import Tag
 from backend.services import fts_service
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
-from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +51,7 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
     if fic is None:
         raise ValueError("Fic not found")
 
-    logger.info("Update check started for fic %d: \"%s\"", fic_id, fic.title)
+    logger.info("Update check started: \"%s\"", fic.title, extra={"event_type": "update_check", "source_site": fic.source_site, "details": json.dumps({"fic_id": fic_id})})
 
     if not fic.epub_path or not os.path.exists(fic.epub_path):
         return {"fic_id": fic_id, "has_updates": False, "error": "No EPUB file found"}
@@ -71,8 +68,7 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
     if source:
         auth_type = source.auth_type or "none"
 
-        if source.auth_data_encrypted:
-            auth_data = await get_source_auth_data(db, source.id)
+        auth_data = await get_source_auth_data(db, source.id)
 
         if source.rate_limit_config:
             rl = json.loads(source.rate_limit_config)
@@ -99,8 +95,11 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
             if "404" in (result.error or "") or "403" in (result.error or ""):
                 fic.is_source_available = False
                 await db.flush()
-                await create_log(db, "warning", "update_check", f'"{fic.title}" is no longer available', source_site=fic.source_site,
-                                details=json.dumps({"fic_id": fic.id, "title": fic.title, "source_url": fic.source_url}))
+                logger.warning(
+                    '"%s" is no longer available', fic.title,
+                    extra={"event_type": "update_check", "source_site": fic.source_site,
+                           "details": json.dumps({"fic_id": fic.id, "title": fic.title, "source_url": fic.source_url})},
+                )
 
                 if not bulk_mode:
                     await create_notification(
@@ -124,8 +123,11 @@ async def check_fic_updates(db: AsyncSession, fic_id: int, bulk_mode: bool = Fal
                     related_fic_id=fic.id,
                 )
 
-            await create_log(db, "error", "update_check", f'Update check failed for "{fic.title}": {result.error}', source_site=fic.source_site,
-                            details=json.dumps({"fic_id": fic.id, "title": fic.title, "error": result.error}))
+            logger.error(
+                'Update check failed for "%s": %s', fic.title, result.error,
+                extra={"event_type": "update_check", "source_site": fic.source_site,
+                       "details": json.dumps({"fic_id": fic.id, "title": fic.title, "error": result.error})},
+            )
             return {"fic_id": fic_id, "has_updates": False, "error": result.error}
 
         if not result.has_updates:
@@ -215,7 +217,11 @@ async def _apply_update(db, fic, update_result, storage_path, bulk_mode=False) -
 
     fic.chapter_count = len(update_result.new_chapters)
     fic.word_count = int(metadata.get("numWords", str(metadata.get("numWords", "0"))).replace(",", "")) or fic.word_count
-    fic.is_complete = metadata.get("status", "").lower() in ("complete", "completed")
+
+    from backend.services.fic_service import _map_completion_status
+    
+    fic.completion_status = _map_completion_status(metadata.get("status", ""))
+    fic.is_complete = fic.completion_status == "complete"
     fic.date_last_synced = utcnow()
     fic.is_source_available = True
 
@@ -290,8 +296,11 @@ async def _apply_update(db, fic, update_result, storage_path, bulk_mode=False) -
 
     await db.flush()
 
-    await create_log(db, "info", "update_check", f'"{fic.title}" has new content', source_site=fic.source_site,
-                     details=json.dumps({"fic_id": fic.id, "title": fic.title, "new_chapters": added_count, "total_chapters": len(update_result.new_chapters)}))
+    logger.info(
+        '"%s" has new content', fic.title,
+        extra={"event_type": "update_check", "source_site": fic.source_site,
+               "details": json.dumps({"fic_id": fic.id, "title": fic.title, "new_chapters": added_count, "total_chapters": len(update_result.new_chapters)})},
+    )
 
     if not bulk_mode:
         await create_notification(
@@ -310,7 +319,7 @@ async def check_all_fic_updates(
     progress_callback=None,
     suppress_notification: bool = False,
 ) -> dict:
-    logger.info("Batch update check started%s", f" for site {source_site}" if source_site else "")
+    logger.info("Batch update check started", extra={"event_type": "update_check", "source_site": source_site})
 
     query = select(Fic).where(Fic.is_source_available == True)  # noqa: E712
 
@@ -396,12 +405,16 @@ async def check_all_fic_updates(
         if len(failed_titles) > 10:
             detail_parts[-1] += f" and {len(failed_titles) - 10} more"
 
-    severity = "error" if total_failed > 0 else "warning" if total_unavailable > 0 else "success"
+    log_level = logging.ERROR if total_failed > 0 else logging.WARNING if total_unavailable > 0 else logging.INFO
     notif_type = "sync_failed" if total_failed > total_checked // 2 else "sync_complete"
+    severity = "error" if total_failed > 0 else "warning" if total_unavailable > 0 else "success"
 
-    await create_log(db, severity, "update_check", " ".join(summary_parts),
-                     details=json.dumps({"checked": total_checked, "updated": updated_titles,
-                                         "unavailable": unavailable_titles, "failed": failed_titles}))
+    logger.log(
+        log_level, " ".join(summary_parts),
+        extra={"event_type": "update_check",
+               "details": json.dumps({"checked": total_checked, "updated": updated_titles,
+                                       "unavailable": unavailable_titles, "failed": failed_titles})},
+    )
 
     if not suppress_notification:
         await create_notification(

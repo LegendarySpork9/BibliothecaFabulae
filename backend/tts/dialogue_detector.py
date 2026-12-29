@@ -545,8 +545,8 @@ def _booknlp_available() -> bool:
 # Returns the best available dialogue detector instance
 def get_detector() -> DialogueDetector:
     if _booknlp_available():
-        logger.info("Using BookNLP dialogue detector")
+        logger.info("Using BookNLP dialogue detector", extra={"event_type": "tts"})
         return BookNLPDetector()
 
-    logger.info("BookNLP not available, using heuristic dialogue detector")
+    logger.info("BookNLP not available, using heuristic dialogue detector", extra={"event_type": "tts"})
     return HeuristicDetector()

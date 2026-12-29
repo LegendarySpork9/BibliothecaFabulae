@@ -7,6 +7,7 @@ export interface FicSummary {
   word_count: number | null;
   chapter_count: number | null;
   is_complete: boolean;
+  completion_status: string;
   is_favourite: boolean;
   is_source_available: boolean;
   import_method: string;
@@ -22,8 +23,8 @@ export interface Fic extends FicSummary {
   categories: string | null;
   reading_status: string;
   reading_chapter_index: number | null;
-  html_path: string | null;
-  epub_path: string | null;
+  has_html: boolean;
+  has_epub: boolean;
   date_published: string | null;
   date_updated: string | null;
   date_last_synced: string | null;

@@ -13,7 +13,6 @@ from backend.models.settings import Settings
 from backend.models.source import BookmarkSyncState, Source
 from backend.services.notification_service import create_notification
 from backend.services.source_service import get_source_auth_data
-from backend.services.system_log_service import create_log
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +40,7 @@ class SyncResult:
 async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
     result = SyncResult()
 
-    await create_log(db, "info", "sync", "AO3 sync started", source_site="ao3")
+    logger.info("AO3 sync started", extra={"event_type": "sync", "source_site": "ao3"})
 
     source_row = await db.execute(select(Source).where(Source.id == source_id))
     source = source_row.scalar_one_or_none()
@@ -108,7 +107,7 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                 )
 
             except Exception:
-                logger.warning("Could not pre-authenticate FlareSolverr for AO3 sync")
+                logger.warning("Could not pre-authenticate FlareSolverr for AO3 sync", extra={"event_type": "sync", "source_site": "ao3"})
 
         async def _update_status(message: str) -> None:
             sync_state.sync_message = message
@@ -316,17 +315,18 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
         summary = ", ".join(notify_parts) if notify_parts else "no changes"
 
         if cancelled:
-            logger.info("Sync cancelled: %d found, %d new, %d updated", result.total_found, result.total_new, result.total_updated)
+            logger.info("Sync cancelled", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated})})
             sync_state.total_synced = result.total_new + result.total_updated + result.total_unchanged
 
             sync_state.sync_message = f"Finalising — cancelled"
             await db.flush()
             await db.commit()
 
-            await create_log(db, "info", "sync", "AO3 sync cancelled", source_site="ao3",
-                             details=json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived}))
-            await db.flush()
-            await db.commit()
+            logger.info(
+                "AO3 sync cancelled",
+                extra={"event_type": "sync", "source_site": "ao3",
+                       "details": json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived})},
+            )
 
             await create_notification(
                 db, type="sync_complete",
@@ -343,8 +343,7 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
             await db.commit()
 
         else:
-            logger.info("Sync loop complete: %d found, %d new, %d updated, %d unchanged, %d not archived, %d failed",
-                        result.total_found, result.total_new, result.total_updated, result.total_unchanged, result.total_not_archived, result.total_failed)
+            logger.info("Sync loop complete", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"total_found": result.total_found, "new": result.total_new, "updated": result.total_updated, "unchanged": result.total_unchanged, "not_archived": result.total_not_archived, "failed": result.total_failed})})
 
             from backend.services.update_service import check_all_fic_updates
 
@@ -403,10 +402,10 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
                 "errors": result.errors[:5],
             }
 
-            await create_log(db, "info", "sync", f"AO3 sync complete: {summary}", source_site="ao3",
-                             details=json.dumps(log_details))
-            await db.flush()
-            await db.commit()
+            logger.info(
+                "AO3 sync complete: %s", summary,
+                extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps(log_details)},
+            )
 
             sync_state.sync_message = f"Finalising — sending notification"
             await db.flush()
@@ -434,7 +433,7 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
             await db.commit()
 
     except Exception as e:
-        logger.exception("AO3 bookmark sync failed")
+        logger.exception("AO3 bookmark sync failed", extra={"event_type": "sync", "source_site": "ao3"})
         result.success = False
         result.errors.append(str(e))
 
@@ -442,8 +441,10 @@ async def sync_ao3_bookmarks(db: AsyncSession, source_id: int) -> SyncResult:
         sync_state.sync_message = str(e)
         await db.flush()
 
-        await create_log(db, "error", "sync", f"AO3 sync failed: {e}", source_site="ao3",
-                         details=json.dumps({"error": str(e)}))
+        logger.error(
+            "AO3 sync failed: %s", e,
+            extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"error": str(e)})},
+        )
 
         await create_notification(
             db, type="sync_failed",
@@ -496,14 +497,14 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
 
     async def _reauth() -> None:
         if reauth_fn:
-            logger.info("Re-authenticating FlareSolverr session...")
+            logger.info("Re-authenticating FlareSolverr session", extra={"event_type": "sync", "source_site": "ao3"})
             await _report("Re-authenticating with AO3...")
 
             try:
                 await reauth_fn()
 
             except Exception:
-                logger.warning("Re-auth failed, continuing with existing session")
+                logger.warning("Re-auth failed, continuing with existing session", extra={"event_type": "sync", "source_site": "ao3"})
 
     async def _fetch_page_html(url: str, client: httpx.AsyncClient) -> str | None:
         resp = await client.post(f"{flaresolverr_url}/v1", json={
@@ -515,7 +516,7 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
         data = resp.json()
 
         if data.get("status") != "ok":
-            logger.error("FlareSolverr fetch failed for %s: %s", url, data.get("message"))
+            logger.error("FlareSolverr fetch failed", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"url": url, "error": data.get("message")})})
             return None
 
         return data["solution"]["response"]
@@ -538,7 +539,7 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
 
         while True:
             if _is_cancelled():
-                logger.info("Sync cancelled during %s fetch at page %d", label, page)
+                logger.info("Sync cancelled during fetch", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"label": label, "page": page})})
                 break
 
             sep = "&" if "?" in base_url else "?"
@@ -556,7 +557,7 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
                 known_total_pages = _get_total_pages(html)
 
                 if known_total_pages:
-                    logger.info("Detected %d total %s pages", known_total_pages, label)
+                    logger.info("Detected total pages", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"total_pages": known_total_pages, "label": label})})
 
             page_works = re.findall(
                 r'<h4[^>]*class="heading"[^>]*>\s*<a href="/works/(\d+)"', html,
@@ -569,9 +570,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
             if not page_works and not page_series:
                 if known_total_pages and page < known_total_pages:
                     logger.warning(
-                        "Page %d returned no results (expected %d pages) — "
-                        "Cloudflare likely blocking, cooling down",
-                        page, known_total_pages,
+                        "Page returned no results — Cloudflare likely blocking, cooling down",
+                        extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"page": page, "expected_pages": known_total_pages})},
                     )
                     cancelled = await _countdown(
                         cooldown_seconds,
@@ -590,8 +590,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
             work_ids.update(page_works)
             series_items.extend(page_series)
             logger.info(
-                "Page %d: %d works, %d series (%d works total)",
-                page, len(page_works), len(page_series), len(work_ids),
+                "Bookmark page fetched",
+                extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"page": page, "works": len(page_works), "series": len(page_series), "total_works": len(work_ids)})},
             )
 
             if not re.search(r'class="next"[^>]*>\s*<a\s', html):
@@ -618,8 +618,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
             f"https://archiveofourown.org/users/{username}/bookmarks", client,
         )
         logger.info(
-            "Fetched %d direct works + %d series bookmarks",
-            len(all_work_ids), len(all_series),
+            "Fetched bookmarks",
+            extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"direct_works": len(all_work_ids), "series_bookmarks": len(all_series)})},
         )
 
         if _is_cancelled():
@@ -638,8 +638,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
             await asyncio.sleep(max(delay_ms / 1000, 12))
             series_works = await _fetch_series_work_ids(series_id, client)
             logger.info(
-                "Series '%s' (%s): %d works",
-                series_name, series_id, len(series_works),
+                "Series works fetched",
+                extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"series_name": series_name, "series_id": series_id, "works": len(series_works)})},
             )
             seen_series[series_id] = [
                 (wid, series_name) for wid in series_works
@@ -657,8 +657,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
         )
         rec_series_ids = {sid for sid, _ in rec_series}
         logger.info(
-            "Fetched %d rec works + %d rec series",
-            len(rec_work_ids), len(rec_series_ids),
+            "Fetched recommended bookmarks",
+            extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"rec_works": len(rec_work_ids), "rec_series": len(rec_series_ids)})},
         )
 
     series_work_map: dict[str, dict] = {}
@@ -700,10 +700,8 @@ async def _fetch_ao3_bookmarks_via_flaresolverr(
         bookmarks.append(entry)
 
     logger.info(
-        "Processed %d total bookmarks (%d direct, %d from %d series, %d recs)",
-        len(bookmarks), len(all_work_ids),
-        len(series_work_map), len(unique_series),
-        sum(1 for b in bookmarks if b["recommended"]),
+        "Bookmark processing complete",
+        extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"total": len(bookmarks), "direct": len(all_work_ids), "from_series": len(series_work_map), "series_count": len(unique_series), "recommended": sum(1 for b in bookmarks if b["recommended"])})},
     )
     
     return bookmarks

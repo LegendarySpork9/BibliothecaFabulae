@@ -24,7 +24,7 @@ async def fetch_series_metadata(source_site: str, source_url: str) -> dict | Non
         return await scraper(source_url)
 
     except Exception:
-        logger.exception("Failed to scrape series metadata for %s: %s", source_site, source_url)
+        logger.exception("Failed to scrape series metadata", extra={"event_type": "sync", "source_site": source_site, "details": json.dumps({"source_url": source_url})})
         return None
 
 
@@ -47,7 +47,7 @@ async def _scrape_ao3_series(url: str) -> dict | None:
         data = resp.json()
 
         if data.get("status") != "ok":
-            logger.error("AO3 series scrape failed: %s", data.get("message"))
+            logger.error("AO3 series scrape failed", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"url": url, "error": data.get("message")})})
             return None
 
         html = data["solution"]["response"]
@@ -106,7 +106,7 @@ async def _scrape_ao3_series(url: str) -> dict | None:
     if bookmarks_match:
         metadata["bookmarks"] = int(bookmarks_match.group(1).replace(",", ""))
 
-    logger.info("AO3 series metadata scraped: %s", list(metadata.keys()))
+    logger.info("AO3 series metadata scraped", extra={"event_type": "sync", "source_site": "ao3", "details": json.dumps({"fields": list(metadata.keys())})})
     return metadata if metadata else None
 
 
@@ -124,7 +124,7 @@ async def _scrape_fimfiction_series(url: str) -> dict | None:
             resp = await client.get(api_url)
 
             if resp.status_code != 200:
-                logger.error("Fimfiction API returned %d for series %s", resp.status_code, series_id)
+                logger.error("Fimfiction API request failed", extra={"event_type": "sync", "source_site": "fimfiction", "details": json.dumps({"status_code": resp.status_code, "series_id": series_id})})
                 return None
 
             data = resp.json()
@@ -158,11 +158,11 @@ async def _scrape_fimfiction_series(url: str) -> dict | None:
             if total_words:
                 metadata["word_count"] = total_words
 
-        logger.info("Fimfiction series metadata scraped: %s", list(metadata.keys()))
+        logger.info("Fimfiction series metadata scraped", extra={"event_type": "sync", "source_site": "fimfiction", "details": json.dumps({"fields": list(metadata.keys())})})
         return metadata if metadata else None
 
     except Exception:
-        logger.exception("Fimfiction series API failed for %s", series_id)
+        logger.exception("Fimfiction series API failed", extra={"event_type": "sync", "source_site": "fimfiction", "details": json.dumps({"series_id": series_id})})
         return None
 
 
@@ -183,7 +183,7 @@ async def _scrape_scribblehub_series(url: str) -> dict | None:
         data = resp.json()
 
         if data.get("status") != "ok":
-            logger.error("ScribbleHub series scrape failed: %s", data.get("message"))
+            logger.error("ScribbleHub series scrape failed", extra={"event_type": "sync", "source_site": "scribblehub", "details": json.dumps({"url": url, "error": data.get("message")})})
             return None
 
         html = data["solution"]["response"]
@@ -203,5 +203,5 @@ async def _scrape_scribblehub_series(url: str) -> dict | None:
     if work_count_match:
         metadata["work_count"] = int(work_count_match.group(1))
 
-    logger.info("ScribbleHub series metadata scraped: %s", list(metadata.keys()))
+    logger.info("ScribbleHub series metadata scraped", extra={"event_type": "sync", "source_site": "scribblehub", "details": json.dumps({"fields": list(metadata.keys())})})
     return metadata if metadata else None

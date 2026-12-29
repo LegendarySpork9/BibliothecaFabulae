@@ -6,6 +6,8 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        VAULT_LIB_PAT: ${VAULT_LIB_PAT:-}
     restart: unless-stopped
     ports:
       - "7000:7000"
@@ -19,6 +21,9 @@ services:
       - FLARESOLVERR_URL=http://host.docker.internal:8191
       - COQUI_TOS_AGREED=1
       - TORCH_FORCE_WEIGHTS_ONLY_LOAD=0
+      - VAULT_ADDR=
+      - VAULT_ROLE_ID=
+      - VAULT_CA_CERT=
     volumes:
       - ../data:/app/data
       - ../logs:/app/logs

@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
@@ -67,10 +68,13 @@ async def update_config(
     settings_row.scanner_config_path = body.scanner_config_path
     await db.flush()
 
-    logger.info("Scanner config path updated to: %s", body.scanner_config_path)
+    logger.info("Scanner config path updated", extra={"event_type": "scanner", "details": json.dumps({"path": body.scanner_config_path})})
 
     from backend.core.scheduler import ensure_scanner_poll_job
     ensure_scanner_poll_job()
+
+    from backend.services.scanner_config_service import sync_ao3_credentials_to_scanner
+    await sync_ao3_credentials_to_scanner(db)
 
     from backend.services.scanner_config_service import get_scanner_config
 
@@ -126,7 +130,7 @@ async def create_tag(
         )
 
     except ValueError as e:
-        logger.warning("Failed to create tracked tag: %s", e)
+        logger.warning("Failed to create tracked tag", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -144,7 +148,7 @@ async def update_tag(
         return await update_tracked_tag(db, index, body.track_from, body.display_name)
 
     except ValueError as e:
-        logger.warning("Failed to update tracked tag %d: %s", index, e)
+        logger.warning("Failed to update tracked tag", extra={"event_type": "scanner", "details": json.dumps({"index": index, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -162,7 +166,7 @@ async def delete_tag(
         return {"success": True}
 
     except ValueError as e:
-        logger.warning("Failed to delete tracked tag %d: %s", index, e)
+        logger.warning("Failed to delete tracked tag", extra={"event_type": "scanner", "details": json.dumps({"index": index, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -209,7 +213,7 @@ async def archive_discovery_endpoint(
         return await archive_discovery(db, discovery_id)
 
     except ValueError as e:
-        logger.warning("Failed to archive discovery %d: %s", discovery_id, e)
+        logger.warning("Failed to archive discovery", extra={"event_type": "scanner", "details": json.dumps({"discovery_id": discovery_id, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -226,7 +230,7 @@ async def dismiss_discovery_endpoint(
         return await dismiss_discovery(db, discovery_id)
 
     except ValueError as e:
-        logger.warning("Failed to dismiss discovery %d: %s", discovery_id, e)
+        logger.warning("Failed to dismiss discovery", extra={"event_type": "scanner", "details": json.dumps({"discovery_id": discovery_id, "error": str(e)})})
         raise HTTPException(status_code=400, detail=str(e))
 
 
@@ -274,7 +278,7 @@ async def trigger_poll(
     if is_poll_running():
         raise HTTPException(status_code=409, detail="A poll is already running")
 
-    logger.info("Manual scanner poll triggered by user %s", user.username)
+    logger.info("Manual scanner poll triggered by user %s", user.username, extra={"event_type": "scanner"})
 
     async def _run_poll_background():
         from backend.core.database import async_session
@@ -285,19 +289,11 @@ async def trigger_poll(
                 new_count, enriched = await run_poll_cycle(session)
                 await session.commit()
 
-                try:
-                    from backend.services.system_log_service import create_log
-                    await create_log(session, "info", "scanner", f"Manual poll: {new_count} new, {enriched} enriched")
-                    await session.commit()
-                    
-                except Exception:
-                    await session.rollback()
-
-                logger.info("Manual scanner poll complete: %d new, %d enriched", new_count, enriched)
+                logger.info("Manual poll complete", extra={"event_type": "scanner", "details": json.dumps({"new": new_count, "enriched": enriched})})
 
             except Exception:
                 await session.rollback()
-                logger.exception("Manual scanner poll failed")
+                logger.exception("Manual scanner poll failed", extra={"event_type": "scanner"})
 
     import asyncio
     asyncio.ensure_future(_run_poll_background())

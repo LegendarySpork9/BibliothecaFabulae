@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 import os
 import re
@@ -92,7 +93,7 @@ async def create_account(db: AsyncSession, username: str, password: str) -> dict
         existing_user.totp_verified = False
         await db.flush()
         user = existing_user
-        logger.info("Account reset for interrupted setup: %s", username)
+        logger.info("Account reset for interrupted setup", extra={"event_type": "setup", "details": json.dumps({"username": username})})
 
     else:
         user = User(
@@ -103,7 +104,7 @@ async def create_account(db: AsyncSession, username: str, password: str) -> dict
         )
         db.add(user)
         await db.flush()
-        logger.info("Account created for user: %s", username)
+        logger.info("Account created", extra={"event_type": "setup", "details": json.dumps({"username": username})})
 
     totp_uri = generate_totp_uri(totp_secret, username)
     qr_code_base64 = generate_qr_base64(totp_uri)
@@ -137,7 +138,7 @@ async def verify_setup_totp(db: AsyncSession, totp_code: str) -> dict:
     user.totp_verified = True
     await db.flush()
 
-    logger.info("TOTP verified for user: %s", user.username)
+    logger.info("TOTP verified", extra={"event_type": "setup", "details": json.dumps({"username": user.username})})
 
     return {"verified": True}
 
@@ -170,7 +171,7 @@ async def configure_storage(db: AsyncSession, storage_path: str) -> dict:
 
     await db.flush()
 
-    logger.info("Storage configured: %s", resolved_path)
+    logger.info("Storage configured", extra={"event_type": "setup", "details": json.dumps({"path": resolved_path})})
 
     return {
         "valid": True,
@@ -209,7 +210,7 @@ async def configure_smtp(
 
     await db.flush()
 
-    logger.info("SMTP configured: %s:%d", host, port)
+    logger.info("SMTP configured", extra={"event_type": "setup", "details": json.dumps({"host": host, "port": port})})
 
     return {"configured": True}
 
@@ -245,7 +246,7 @@ async def complete_setup(db: AsyncSession) -> dict:
 
     await db.flush()
 
-    logger.info("Setup completed successfully")
+    logger.info("Setup completed successfully", extra={"event_type": "setup"})
 
     return {"success": True}
 

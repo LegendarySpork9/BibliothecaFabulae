@@ -67,10 +67,11 @@ async def db_session() -> AsyncGenerator[AsyncSession, None]:
 # Provide an async HTTP client wired to the FastAPI app with the test database
 @pytest_asyncio.fixture
 async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    from unittest.mock import patch
+
     from backend.core.security import limiter, login_attempts
     from backend.main import app
 
-    # Override the database dependency to use the test session
     async def override_get_db():
         yield db_session
 
@@ -79,8 +80,25 @@ async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
     limiter.reset()
     login_attempts.reset()
 
-    transport = ASGITransport(app=app)
-    async with AsyncClient(transport=transport, base_url="http://test") as ac:
-        yield ac
+    _real_session_factory = test_session
+
+    class _GuardSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def execute(self, stmt):
+            return _SettingsResult()
+
+    class _SettingsResult:
+        def scalar_one_or_none(self):
+            return type("S", (), {"setup_complete": True})()
+
+    with patch("backend.api.middleware.async_session", return_value=_GuardSession()):
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as ac:
+            yield ac
 
     app.dependency_overrides.clear()

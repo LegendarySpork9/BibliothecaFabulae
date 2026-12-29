@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import os
 import re
@@ -35,7 +36,7 @@ async def list_voices() -> list[dict]:
             }
             for v in raw
         ]
-        logger.info("Loaded %d edge-tts voices", len(_voice_cache))
+        logger.info("Loaded edge-tts voices", extra={"event_type": "tts", "details": json.dumps({"voice_count": len(_voice_cache)})})
 
     return _voice_cache
 
@@ -133,8 +134,8 @@ async def generate_paragraph_audio(
             if attempt < retries - 1:
                 delay = 2 ** attempt
                 logger.warning(
-                    "edge-tts attempt %d failed for voice %s, retrying in %ds",
-                    attempt + 1, voice, delay,
+                    "edge-tts synthesis attempt failed, retrying",
+                    extra={"event_type": "tts", "details": json.dumps({"attempt": attempt + 1, "voice": voice, "retry_delay_s": delay})},
                 )
                 await asyncio.sleep(delay)
 
@@ -161,7 +162,7 @@ async def generate_chapter_audio(
         pause_file = await _get_pause_file(voice, os.path.dirname(output_dir))
 
     except Exception:
-        logger.warning("Failed to generate pause file")
+        logger.warning("Failed to generate pause file", extra={"event_type": "tts"})
         pause_file = None
 
     for idx, text in enumerate(paragraphs):
@@ -219,7 +220,7 @@ async def generate_gendered_chapter_audio(
         pause_file = await _get_pause_file(default_voice, os.path.dirname(output_dir))
 
     except Exception:
-        logger.warning("Failed to generate pause file")
+        logger.warning("Failed to generate pause file", extra={"event_type": "tts"})
         pause_file = None
 
     for idx, text in enumerate(paragraphs):

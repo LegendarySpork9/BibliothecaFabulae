@@ -47,7 +47,11 @@ async def upload_profile(
 ):
     from backend.services.voice_profile_service import upload_reference_clip
 
+    max_size = 50 * 1024 * 1024
     file_bytes = await file.read()
+
+    if len(file_bytes) > max_size:
+        raise HTTPException(status_code=413, detail=f"File too large (max {max_size // (1024 * 1024)} MB)")
 
     try:
         result = await upload_reference_clip(db, name, file_bytes, file.filename or "upload.wav")

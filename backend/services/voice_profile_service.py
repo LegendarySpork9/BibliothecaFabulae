@@ -107,7 +107,7 @@ async def create_voice_profile(
     source_metadata: str | None = None,
     clip_duration: float = 0.0,
 ) -> dict:
-    logger.info("Creating voice profile: \"%s\"", name)
+    logger.info("Creating voice profile: \"%s\"", name, extra={"event_type": "voice_profile"})
     profile = VoiceProfile(
         name=name,
         reference_clip_path=clip_path,
@@ -231,14 +231,13 @@ async def delete_voice_profile(db: AsyncSession, profile_id: int) -> bool:
         return False
 
     profile_name = profile.name
-    logger.info("Deleting voice profile: \"%s\" (id=%d)", profile_name, profile_id)
+    logger.info("Deleting voice profile: \"%s\"", profile_name, extra={"event_type": "voice_profile"})
     profile_dir = os.path.dirname(profile.reference_clip_path)
 
     if os.path.isdir(profile_dir):
         shutil.rmtree(profile_dir, ignore_errors=True)
 
-    from backend.services.system_log_service import create_log
-    await create_log(db, "info", "voice_profile", f'Voice profile deleted: "{profile_name}"')
+    logger.info('Voice profile deleted: "%s"', profile_name, extra={"event_type": "voice_profile"})
 
     await db.execute(
         delete(CharacterVoiceAssignment).where(
@@ -258,6 +257,8 @@ async def upload_reference_clip(
     file_bytes: bytes,
     filename: str,
 ) -> dict:
+    logger.info('Creating voice profile: "%s"', name, extra={"event_type": "voice_profile"})
+
     validation = validate_reference_clip(file_bytes)
 
     if not validation["valid"]:
@@ -295,8 +296,7 @@ async def upload_reference_clip(
     db.add(clip_entry)
     await db.flush()
 
-    from backend.services.system_log_service import create_log
-    await create_log(db, "info", "voice_profile", f'Voice profile created: "{name}" ({validation["duration_seconds"]}s)')
+    logger.info('Voice profile created: "%s" (%ss)', name, validation["duration_seconds"], extra={"event_type": "voice_profile"})
 
     clips = await _get_profile_clips(db, profile.id)
     return _profile_to_dict(profile, clips)
@@ -593,32 +593,3 @@ async def get_character_voice_assignments(
         }
         for row in result.all()
     ]
-
-
-# Returns the voice profile assigned to a specific character
-async def get_voice_assignment_for_character(
-    db: AsyncSession,
-    character_id: int,
-) -> dict | None:
-    result = await db.execute(
-        select(
-            CharacterVoiceAssignment.character_id,
-            CharacterVoiceAssignment.voice_profile_id,
-            VoiceProfile.name.label("voice_profile_name"),
-        )
-        .join(
-            VoiceProfile,
-            VoiceProfile.id == CharacterVoiceAssignment.voice_profile_id,
-        )
-        .where(CharacterVoiceAssignment.character_id == character_id)
-    )
-    row = result.one_or_none()
-
-    if row is None:
-        return None
-
-    return {
-        "character_id": row.character_id,
-        "voice_profile_id": row.voice_profile_id,
-        "voice_profile_name": row.voice_profile_name,
-    }

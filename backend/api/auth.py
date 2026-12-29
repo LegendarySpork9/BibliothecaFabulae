@@ -22,7 +22,6 @@ from backend.services.auth_service import (
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 REFRESH_COOKIE_NAME = "refresh_token"
-REFRESH_COOKIE_MAX_AGE = 30 * 24 * 60 * 60
 
 
 # Login request body
@@ -65,7 +64,7 @@ class AuthModeResponse(BaseModel):
 
 
 # Set the refresh token as an HTTP-only cookie on the response
-def _set_refresh_cookie(response: Response, token: str, remember: bool = False) -> None:
+def _set_refresh_cookie(response: Response, token: str, max_age_seconds: int | None = None) -> None:
     from backend.core.config import settings as app_settings
 
     response.set_cookie(
@@ -74,7 +73,7 @@ def _set_refresh_cookie(response: Response, token: str, remember: bool = False) 
         httponly=True,
         secure=app_settings.ENVIRONMENT != "development",
         samesite="strict" if app_settings.ENVIRONMENT != "development" else "lax",
-        max_age=7 * 24 * 60 * 60 if remember else None,
+        max_age=max_age_seconds,
         path="/api/auth",
     )
 
@@ -135,10 +134,14 @@ async def totp_only(
             detail="Cloudflare trust mode is not enabled",
         )
 
-    if not request.headers.get("CF-Connecting-IP"):
+    from backend.core.cloudflare import is_cloudflare_ip
+
+    client_ip = request.client.host if request.client else None
+
+    if not client_ip or not is_cloudflare_ip(client_ip):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Request does not appear to originate from Cloudflare",
+            detail="Request does not originate from a Cloudflare IP",
         )
 
     temp_token = await get_totp_temp_token(db)
@@ -163,7 +166,15 @@ async def totp_only(
             detail="Invalid TOTP code",
         )
 
-    _set_refresh_cookie(response, refresh_token, body.remember_device)
+    max_age = None
+
+    if body.remember_device:
+        settings_result = await db.execute(select(SettingsModel).where(SettingsModel.id == 1))
+        s = settings_result.scalar_one_or_none()
+        days = s.remember_device_days if s else 30
+        max_age = days * 86400
+
+    _set_refresh_cookie(response, refresh_token, max_age)
 
     return TokenResponse(access_token=access_token)
 
@@ -191,7 +202,15 @@ async def verify_totp(
             detail="Invalid TOTP code or expired token",
         )
 
-    _set_refresh_cookie(response, refresh_token, body.remember_device)
+    max_age = None
+
+    if body.remember_device:
+        settings_result = await db.execute(select(SettingsModel).where(SettingsModel.id == 1))
+        s = settings_result.scalar_one_or_none()
+        days = s.remember_device_days if s else 30
+        max_age = days * 86400
+
+    _set_refresh_cookie(response, refresh_token, max_age)
 
     return TokenResponse(access_token=access_token)
 
@@ -211,7 +230,7 @@ async def refresh(
         )
 
     current_ua = request.headers.get("User-Agent")
-    success, access_token, new_refresh, remember = await refresh_tokens(
+    success, access_token, new_refresh, remember, expires_at = await refresh_tokens(
         db, refresh_token, current_ua
     )
 
@@ -222,7 +241,14 @@ async def refresh(
             detail="Invalid or expired refresh token",
         )
 
-    _set_refresh_cookie(response, new_refresh, remember=remember)
+    max_age = None
+
+    if remember and expires_at:
+        from backend.core.utils import utcnow
+        remaining = (expires_at - utcnow()).total_seconds()
+        max_age = int(remaining) if remaining > 0 else None
+
+    _set_refresh_cookie(response, new_refresh, max_age)
 
     return TokenResponse(access_token=access_token)
 

@@ -28,7 +28,7 @@ vi.mock("../api/fics", () => ({
     chapter_count: 1,
     reading_status: null,
     reading_chapter_index: null,
-    epub_path: null,
+    has_epub: false,
     source_url: "https://archiveofourown.org/works/1",
     date_published: null,
     date_updated: null,

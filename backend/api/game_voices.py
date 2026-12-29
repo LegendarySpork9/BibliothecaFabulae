@@ -1,4 +1,5 @@
 # Load libraries
+import json
 import logging
 import os
 import shutil
@@ -86,7 +87,7 @@ def _convert_to_wav(src_path: str) -> str | None:
             return wav_path
         
     except (subprocess.TimeoutExpired, FileNotFoundError):
-        pass
+        logger.warning("WAV conversion failed", exc_info=True, extra={"event_type": "voice_profile", "details": json.dumps({"path": str(src_path)})})
 
     return None
 
@@ -152,7 +153,7 @@ def _extract_pck(pck_path: str, output_dir: str) -> list[str]:
             pos += 1
 
     except Exception as e:
-        logger.warning("Failed to extract PCK %s: %s", pck_path, e)
+        logger.warning("Failed to extract PCK archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": pck_path, "error": str(e)})})
 
     return extracted
 
@@ -199,7 +200,7 @@ def _extract_bnk(bnk_path: str, output_dir: str) -> list[str]:
                 extracted.append(wem_path)
 
     except Exception as e:
-        logger.warning("Failed to extract BNK %s: %s", bnk_path, e)
+        logger.warning("Failed to extract BNK archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": bnk_path, "error": str(e)})})
 
     return extracted
 
@@ -219,7 +220,7 @@ def _extract_fsb(fsb_path: str, output_dir: str) -> list[str]:
         )
 
         if result.returncode != 0:
-            logger.warning("vgmstream-cli failed on FSB %s: %s", fsb_path, result.stderr[:200] if result.stderr else "")
+            logger.warning("vgmstream-cli failed on FSB", extra={"event_type": "voice_profile", "details": json.dumps({"path": fsb_path, "stderr": (result.stderr[:200] if result.stderr else "")})})
             return []
 
         for fname in sorted(os.listdir(output_dir)):
@@ -227,13 +228,13 @@ def _extract_fsb(fsb_path: str, output_dir: str) -> list[str]:
                 extracted.append(os.path.join(output_dir, fname))
 
     except subprocess.TimeoutExpired:
-        logger.warning("vgmstream-cli timed out extracting FSB %s", fsb_path)
+        logger.warning("vgmstream-cli timed out extracting FSB", extra={"event_type": "voice_profile", "details": json.dumps({"path": fsb_path})})
 
     except FileNotFoundError:
-        logger.warning("vgmstream-cli not found, cannot extract FSB %s", fsb_path)
+        logger.warning("vgmstream-cli not found, cannot extract FSB", extra={"event_type": "voice_profile", "details": json.dumps({"path": fsb_path})})
 
     except Exception as e:
-        logger.warning("Failed to extract FSB %s: %s", fsb_path, e)
+        logger.warning("Failed to extract FSB archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": fsb_path, "error": str(e)})})
 
     return extracted
 
@@ -258,10 +259,10 @@ def _extract_cri(acb_path: str, output_dir: str) -> list[str]:
                     extracted.append(os.path.join(output_dir, fname))
 
         else:
-            logger.warning("vgmstream-cli failed on CRI %s", acb_path)
+            logger.warning("vgmstream-cli failed on CRI", extra={"event_type": "voice_profile", "details": json.dumps({"path": acb_path})})
 
     except Exception as e:
-        logger.warning("Failed to extract CRI %s: %s", acb_path, e)
+        logger.warning("Failed to extract CRI archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": acb_path, "error": str(e)})})
         
     return extracted
 
@@ -289,10 +290,10 @@ def _extract_vpk(vpk_path: str, output_dir: str) -> list[str]:
                 extracted.append(out_path)
 
     except ImportError:
-        logger.warning("vpk package not installed, cannot extract %s", vpk_path)
+        logger.warning("vpk package not installed, cannot extract VPK", extra={"event_type": "voice_profile", "details": json.dumps({"path": vpk_path})})
 
     except Exception as e:
-        logger.warning("Failed to extract VPK %s: %s", vpk_path, e)
+        logger.warning("Failed to extract VPK archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": vpk_path, "error": str(e)})})
 
     return extracted
 
@@ -320,10 +321,10 @@ def _extract_unity(asset_path: str, output_dir: str) -> list[str]:
                     extracted.append(out_path)
 
     except ImportError:
-        logger.warning("UnityPy not installed, cannot extract %s", asset_path)
+        logger.warning("UnityPy not installed, cannot extract Unity asset", extra={"event_type": "voice_profile", "details": json.dumps({"path": asset_path})})
 
     except Exception as e:
-        logger.warning("Failed to extract Unity asset %s: %s", asset_path, e)
+        logger.warning("Failed to extract Unity asset", extra={"event_type": "voice_profile", "details": json.dumps({"path": asset_path, "error": str(e)})})
 
     return extracted
 
@@ -369,10 +370,10 @@ def _extract_bethesda(archive_path: str, output_dir: str) -> list[str]:
                 extracted.append(out_path)
 
     except ImportError:
-        logger.warning("bethesda-structs not installed, cannot extract %s", archive_path)
+        logger.warning("bethesda-structs not installed, cannot extract Bethesda archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": archive_path})})
 
     except Exception as e:
-        logger.warning("Failed to extract Bethesda archive %s: %s", archive_path, e)
+        logger.warning("Failed to extract Bethesda archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": archive_path, "error": str(e)})})
 
     return extracted
 
@@ -405,7 +406,7 @@ def _extract_pak_zip(pak_path: str, output_dir: str) -> list[str]:
                     extracted.append(out_path)
 
     except Exception as e:
-        logger.warning("Failed to extract PAK/ZIP %s: %s", pak_path, e)
+        logger.warning("Failed to extract PAK/ZIP archive", extra={"event_type": "voice_profile", "details": json.dumps({"path": pak_path, "error": str(e)})})
 
     return extracted
 
@@ -439,7 +440,7 @@ def _extract_unreal_pak(pak_path: str, output_dir: str) -> list[str]:
                 extracted.append(out_path)
 
     except ImportError:
-        logger.warning("repak not installed, cannot extract Unreal PAK %s", pak_path)
+        logger.warning("repak not installed, cannot extract Unreal PAK", extra={"event_type": "voice_profile", "details": json.dumps({"path": pak_path})})
 
     except Exception:
         pass
@@ -475,7 +476,7 @@ def _extract_vgmstream_generic(file_path: str, output_dir: str) -> list[str]:
                     extracted.append(os.path.join(output_dir, fname))
 
     except Exception as e:
-        logger.warning("vgmstream generic extraction failed for %s: %s", file_path, e)
+        logger.warning("vgmstream generic extraction failed", extra={"event_type": "voice_profile", "details": json.dumps({"path": file_path, "error": str(e)})})
 
     return extracted
 
@@ -526,8 +527,12 @@ async def scan_directory(
     if _scan_in_progress:
         raise HTTPException(status_code=409, detail="Scan already in progress")
 
-    if not os.path.isdir(body.directory):
+    real_dir = os.path.realpath(body.directory)
+
+    if not os.path.isdir(real_dir):
         raise HTTPException(status_code=400, detail=f"Directory not found: {body.directory}")
+
+    logger.info("Game voice scan requested", extra={"event_type": "voice_profile", "details": json.dumps({"directory": real_dir})})
 
     import asyncio
     import soundfile as sf

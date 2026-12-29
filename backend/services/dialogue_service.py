@@ -22,7 +22,6 @@ async def process_chapter_dialogue(
     chapter_id: int,
     force: bool = False,
 ) -> dict:
-    logger.info("Dialogue processing started for chapter %d", chapter_id)
     result = await db.execute(
         select(ChapterNlpStatus).where(ChapterNlpStatus.chapter_id == chapter_id)
     )
@@ -56,6 +55,8 @@ async def process_chapter_dialogue(
 
     await db.commit()
     _processing_chapter_ids.add(chapter_id)
+
+    logger.info("Dialogue processing started: chapter=%d", chapter_id, extra={"event_type": "dialogue"})
 
     try:
         with open(chapter.html_path, "r", encoding="utf-8") as f:
@@ -161,12 +162,11 @@ async def process_chapter_dialogue(
 
         dialogue_count = sum(1 for a in attributions if a.segment_type != "narration")
 
-        from backend.services.system_log_service import create_log
-        await create_log(
-            db, "success", "dialogue",
-            f"Dialogue processing complete: chapter={chapter_id}, {len(attributions)} paragraphs, {dialogue_count} dialogue",
+        logger.info(
+            "Dialogue processing complete: chapter=%d, %d paragraphs, %d dialogue",
+            chapter_id, len(attributions), dialogue_count,
+            extra={"event_type": "dialogue"},
         )
-        await db.commit()
 
         return {
             "status": "complete",
@@ -176,11 +176,12 @@ async def process_chapter_dialogue(
         }
 
     except Exception as e:
-        logger.exception("Dialogue processing failed for chapter %d", chapter_id)
+        logger.exception(
+            "Dialogue processing failed: chapter=%d: %s", chapter_id, str(e)[:200],
+            extra={"event_type": "dialogue"},
+        )
         status_row.status = "failed"
         status_row.error_message = str(e)[:500]
-        from backend.services.system_log_service import create_log
-        await create_log(db, "error", "dialogue", f"Dialogue processing failed: chapter={chapter_id}: {str(e)[:200]}")
         await db.commit()
         return {"status": "failed", "chapter_id": chapter_id, "error": str(e)[:500]}
 

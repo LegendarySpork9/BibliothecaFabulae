@@ -448,7 +448,7 @@ export function FicDetailPage() {
                 }`}
               />
             </button>
-            {fic.epub_path && (
+            {fic.has_epub && (
               <button
                 onClick={() => downloadEpub(fic.id, fic.title)}
                 className="p-2 rounded text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400"

@@ -61,7 +61,7 @@ def _read_config_file(config_path: str) -> dict | None:
             return json.load(f)
 
     except (json.JSONDecodeError, OSError) as e:
-        logger.error("Failed to read scanner config: %s", e)
+        logger.error("Failed to read scanner config", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         return None
 
 
@@ -125,7 +125,7 @@ def _write_config_file(config_path: str, data: dict) -> bool:
         return True
 
     except OSError as e:
-        logger.error("Failed to write scanner config: %s", e)
+        logger.error("Failed to write scanner config", extra={"event_type": "scanner", "details": json.dumps({"error": str(e)})})
         return False
 
 
@@ -228,14 +228,7 @@ async def add_tracked_tag(
     if not _write_config_file(config_path, data):
         raise ValueError("Failed to write scanner config file")
 
-    logger.info("Added tracked tag: %s/%s (track_from: %s)", site, tag, track_from)
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "scanner", f"Tracked tag added: {site}/{display_name or tag}", source_site=site)
-
-    except Exception:
-        pass
+    logger.info("Tracked tag added: %s/%s", site, display_name or tag, extra={"event_type": "scanner", "source_site": site})
 
     return {
         "index": len(data["relationships"]) - 1,
@@ -280,7 +273,10 @@ async def update_tracked_tag(
 
     rel = relationships[index]
 
-    logger.info("Updated tracked tag at index %d: %s/%s", index, rel.get("site"), rel.get("tag"))
+    logger.info(
+        "Tracked tag updated", extra={"event_type": "scanner", "source_site": rel.get("site"),
+        "details": json.dumps({"index": index, "tag": rel.get("tag")})},
+    )
 
     return {
         "index": index,
@@ -313,16 +309,82 @@ async def remove_tracked_tag(db: AsyncSession, index: int) -> bool:
     if not _write_config_file(config_path, data):
         raise ValueError("Failed to write scanner config file")
 
-    logger.info("Removed tracked tag at index %d: %s/%s", index, removed.get("site"), removed.get("tag"))
-
-    try:
-        from backend.services.system_log_service import create_log
-        await create_log(db, "info", "scanner", f"Tracked tag removed: {removed.get('site')}/{removed.get('display_name') or removed.get('tag')}", source_site=removed.get("site"))
-        
-    except Exception:
-        pass
+    logger.info(
+        "Tracked tag removed: %s/%s", removed.get("site"), removed.get("display_name") or removed.get("tag"),
+        extra={"event_type": "scanner", "source_site": removed.get("site")},
+    )
 
     return True
+
+
+async def sync_ao3_credentials_to_scanner(db: AsyncSession) -> bool:
+    from backend.services.source_service import get_source_credentials
+
+    auth_data = await get_source_credentials(db, "ao3")
+
+    if not auth_data:
+        return False
+
+    try:
+        creds = json.loads(auth_data)
+        username = creds.get("username", "").strip()
+        password = creds.get("password", "").strip()
+        
+    except Exception:
+        return False
+
+    if not username or not password:
+        return False
+
+    config_path = await _get_config_path(db)
+
+    if not config_path:
+        return False
+
+    data = _read_config_file(config_path)
+
+    if data is None:
+        return False
+
+    scanner_vault = data.get("vault", {})
+
+    if scanner_vault.get("address") and scanner_vault.get("role_id"):
+        return _sync_to_scanner_vault(username, password)
+
+    existing = data.get("ao3", {})
+
+    if existing.get("username") == username and existing.get("password") == password:
+        return False
+
+    data["ao3"] = {"username": username, "password": password}
+
+    if not _write_config_file(config_path, data):
+        return False
+
+    logger.info("Synced AO3 credentials to scanner config file", extra={"event_type": "scanner", "source_site": "ao3"})
+    return True
+
+
+def _sync_to_scanner_vault(username: str, password: str) -> bool:
+    from backend.core.vault import get_vault_client
+
+    client = get_vault_client()
+
+    if not client:
+        logger.warning("Cannot sync AO3 credentials to scanner Vault: client unavailable", extra={"event_type": "scanner", "source_site": "ao3"})
+        return False
+
+    try:
+        client.secrets.kv.v2.create_or_update_secret(
+            path="archive-scanner/ao3",
+            secret={"username": username, "password": password},
+        )
+        logger.info("Synced AO3 credentials to scanner Vault path", extra={"event_type": "scanner", "source_site": "ao3"})
+        return True
+
+    except Exception:
+        logger.warning("Failed to sync AO3 credentials to scanner Vault", exc_info=True, extra={"event_type": "scanner", "source_site": "ao3"})
+        return False
 
 
 # Generates a storage config snippet for the Scanner's config.json

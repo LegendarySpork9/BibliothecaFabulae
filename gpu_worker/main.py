@@ -1,5 +1,6 @@
 # Load libraries
 import base64
+import hmac
 import logging
 import os
 
@@ -15,13 +16,12 @@ app = FastAPI(title="BibliothecaFabulae GPU Worker", version="1.0.0")
 API_KEY = os.environ.get("API_KEY", "")
 
 
-# Validates the API key on all requests except /health
 @app.middleware("http")
 async def check_api_key(request: Request, call_next):
     if API_KEY and request.url.path != "/health":
         provided = request.headers.get("X-API-Key", "")
 
-        if provided != API_KEY:
+        if not hmac.compare_digest(provided, API_KEY):
             return Response(status_code=401, content="Invalid API key")
 
     return await call_next(request)
